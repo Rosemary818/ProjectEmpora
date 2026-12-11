@@ -3,6 +3,99 @@ import { LeaveRequest } from '../models/leave.model';
 import { AppError } from '../utils/error';
 import mongoose from 'mongoose';
 
+// Parse a date input to local midnight, rejecting malformed or nonexistent calendar dates
+const parseNormalizedDate = (dateInput: unknown): Date | null => {
+  if (typeof dateInput !== 'string' && !(dateInput instanceof Date)) {
+    return null;
+  }
+
+  if (typeof dateInput === 'string') {
+    const trimmed = dateInput.trim();
+    if (!trimmed) return null;
+
+    const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+    if (ymdMatch) {
+      const year = Number(ymdMatch[1]);
+      const month = Number(ymdMatch[2]);
+      const day = Number(ymdMatch[3]);
+      const parsed = new Date(year, month - 1, day, 0, 0, 0, 0);
+      if (
+        parsed.getFullYear() !== year ||
+        parsed.getMonth() !== month - 1 ||
+        parsed.getDate() !== day
+      ) {
+        return null;
+      }
+      return parsed;
+    }
+  }
+
+  const d = new Date(dateInput);
+  if (isNaN(d.getTime())) {
+    return null;
+  }
+  d.setHours(0, 0, 0, 0);
+  return d;
+};
+
+// Validate leave reason: non-empty, trimmed, <= 250 chars, at least one alphabetic character
+const validateReasonInput = (
+  value: unknown
+): { error?: string; normalized: string } => {
+  if (value === undefined || value === null || typeof value !== 'string') {
+    return { error: 'Reason is required.', normalized: '' };
+  }
+
+  if (value.trim().length === 0) {
+    return {
+      error:
+        value.length > 0
+          ? 'Reason cannot contain only spaces.'
+          : 'Reason is required.',
+      normalized: '',
+    };
+  }
+
+  const normalized = value.trim().replace(/\s+/g, ' ');
+
+  if (!/[A-Za-z]/.test(normalized)) {
+    if (/^-\d+(\.\d+)?$/.test(normalized)) {
+      return {
+        error:
+          'Reason cannot be a negative number and must contain at least one alphabetic character.',
+        normalized,
+      };
+    }
+    if (/^\d+(\.\d+)?$/.test(normalized)) {
+      return {
+        error:
+          'Reason cannot contain numbers only and must contain at least one alphabetic character.',
+        normalized,
+      };
+    }
+    if (!/[A-Za-z0-9]/.test(normalized)) {
+      return {
+        error:
+          'Reason cannot contain special characters alone and must contain at least one alphabetic character.',
+        normalized,
+      };
+    }
+    return {
+      error: 'Reason must contain at least one alphabetic character.',
+      normalized,
+    };
+  }
+
+  if (normalized.length > 250) {
+    return {
+      error: 'Reason cannot exceed 250 characters.',
+      normalized,
+    };
+  }
+
+  return { normalized };
+};
+
 // Calculate number of weekdays between two dates
 const calculateDays = (start: Date, end: Date): number => {
   let count = 0;
@@ -120,13 +213,18 @@ export const applyLeave = async (
       documentUrl = `/uploads/${req.file.filename}`;
     }
 
-    if (!leaveType || !startDate || !endDate || !reason) {
+    if (!leaveType || !startDate || !endDate || reason === undefined || reason === null || reason === '') {
       return next(
         new AppError(
           'Please provide all required fields',
           400
         )
       );
+    }
+
+    const reasonResult = validateReasonInput(reason);
+    if (reasonResult.error) {
+      return next(new AppError(reasonResult.error, 400));
     }
 
     if (
@@ -141,8 +239,46 @@ export const applyLeave = async (
       );
     }
 
-    const start = new Date(startDate);
-    const end = new Date(endDate);
+    const start = parseNormalizedDate(startDate);
+    if (!start) {
+      return next(
+        new AppError(
+          'Invalid start date',
+          400
+        )
+      );
+    }
+
+    const end = parseNormalizedDate(endDate);
+    if (!end) {
+      return next(
+        new AppError(
+          'Invalid end date',
+          400
+        )
+      );
+    }
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    if (start.getTime() < today.getTime()) {
+      return next(
+        new AppError(
+          'Start date cannot be in the past. Please select today or a future date.',
+          400
+        )
+      );
+    }
+
+    if (end.getTime() < today.getTime()) {
+      return next(
+        new AppError(
+          'End date cannot be in the past. Please select today or a future date.',
+          400
+        )
+      );
+    }
 
     if (end < start) {
       return next(
@@ -197,7 +333,7 @@ export const applyLeave = async (
       startDate: start,
       endDate: end,
       numberOfDays,
-      reason,
+      reason: reasonResult.normalized,
       documentUrl,
       relationship,
       status: 'Pending'

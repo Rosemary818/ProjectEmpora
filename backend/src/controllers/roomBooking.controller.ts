@@ -15,6 +15,186 @@ const timeToMinutes = (timeStr: string) => {
   return hours * 60 + minutes;
 };
 
+const ALLOWED_ROOM_TYPES = ['Team / Conference', 'Client', 'General'];
+const ALLOWED_ROOM_STATUSES = ['Active', 'Inactive'];
+const MAX_ROOM_CAPACITY = 500;
+
+const escapeRoomRegex = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const hasMeaningfulRoomWords = (text: string): boolean => {
+  const words = text.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const alphaWords = words.filter((w) => /^[A-Za-z]+$/.test(w));
+  if (alphaWords.length === 0) {
+    // Allow alphanumeric tokens that include at least one letter (e.g. "A1" or "B2B") only if paired with valid letters
+    return words.some((w) => /[A-Za-z]{2,}/.test(w) && !/^([bcdfghjkmnpqrstvwxyz])\1/i.test(w));
+  }
+  return alphaWords.some((w) => {
+    if (/^([bcdfghjkmnpqrstvwxyz])\1/i.test(w)) return false;
+    if (w.length >= 3 && !/[aeiouyAEIOUY]/.test(w)) return false;
+    return true;
+  });
+};
+
+const validateRoomNameInput = (
+  value: unknown
+): { error?: string; normalized: string } => {
+  if (value === undefined || value === null || typeof value !== 'string') {
+    return { error: 'Room name is required', normalized: '' };
+  }
+  if (value.trim().length === 0) {
+    return {
+      error:
+        value.length > 0
+          ? 'Room name cannot be empty or contain only spaces'
+          : 'Room name is required',
+      normalized: '',
+    };
+  }
+
+  const normalized = value.trim().replace(/\s+/g, ' ');
+  if (!/^[A-Za-z0-9 -]+$/.test(normalized)) {
+    return {
+      error: 'Room name can only contain letters, numbers, spaces, and hyphens',
+      normalized,
+    };
+  }
+  if (!/[A-Za-z]/.test(normalized)) {
+    return {
+      error: /^\d+$/.test(normalized)
+        ? 'Room name cannot contain numbers only; it must include at least one letter'
+        : 'Room name must contain at least one alphabetic character',
+      normalized,
+    };
+  }
+  if (!/^[A-Za-z0-9]/.test(normalized) || !/[A-Za-z0-9]$/.test(normalized)) {
+    return {
+      error: 'Room name must start and end with a letter or number',
+      normalized,
+    };
+  }
+  if (/-\s*-/.test(normalized)) {
+    return {
+      error: 'Room name cannot contain consecutive hyphens',
+      normalized,
+    };
+  }
+  if (/([A-Za-z])\1{2,}/i.test(normalized)) {
+    return {
+      error: 'Room name must contain meaningful text without repeated random characters',
+      normalized,
+    };
+  }
+  if (!hasMeaningfulRoomWords(normalized)) {
+    return {
+      error: 'Room name must contain meaningful text',
+      normalized,
+    };
+  }
+  if (normalized.length < 2) {
+    return { error: 'Room name must be at least 2 characters', normalized };
+  }
+  if (normalized.length > 100) {
+    return { error: 'Room name cannot exceed 100 characters', normalized };
+  }
+
+  return { normalized };
+};
+
+const validateRoomCapacityInput = (
+  value: unknown
+): { error?: string; normalized?: number } => {
+  if (value === undefined || value === null || value === '') {
+    return { error: 'Capacity is required' };
+  }
+  if (typeof value === 'number') {
+    if (!Number.isInteger(value)) {
+      return { error: 'Capacity must be a positive whole number' };
+    }
+    if (value < 1) {
+      return { error: 'Capacity must be at least 1' };
+    }
+    if (value > MAX_ROOM_CAPACITY) {
+      return { error: `Capacity cannot exceed ${MAX_ROOM_CAPACITY}` };
+    }
+    return { normalized: value };
+  }
+  if (typeof value !== 'string') {
+    return { error: 'Capacity must be a positive whole number' };
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return { error: 'Capacity is required' };
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      error:
+        'Capacity must be a positive whole number (no negatives, decimals, letters, or special characters)',
+    };
+  }
+  const num = Number(trimmed);
+  if (num < 1) {
+    return { error: 'Capacity must be at least 1' };
+  }
+  if (num > MAX_ROOM_CAPACITY) {
+    return { error: `Capacity cannot exceed ${MAX_ROOM_CAPACITY}` };
+  }
+  return { normalized: num };
+};
+
+const validateRoomLocationInput = (
+  value: unknown
+): { error?: string; normalized: string } => {
+  if (value === undefined || value === null || value === '') {
+    return { normalized: '' };
+  }
+  if (typeof value !== 'string') {
+    return { error: 'Location must be a valid text value', normalized: '' };
+  }
+  if (value.trim().length === 0) {
+    return { error: 'Location cannot contain only spaces', normalized: '' };
+  }
+
+  const normalized = value.trim().replace(/\s+/g, ' ');
+  if (!/^[A-Za-z0-9 ,-]+$/.test(normalized)) {
+    return {
+      error: 'Location can only contain letters, numbers, spaces, commas, and hyphens',
+      normalized,
+    };
+  }
+  if (!/[A-Za-z]/.test(normalized)) {
+    return {
+      error: /^\d+$/.test(normalized)
+        ? 'Location cannot contain numbers only; it must include meaningful text'
+        : 'Location must contain at least one alphabetic character',
+      normalized,
+    };
+  }
+  if (!/^[A-Za-z0-9]/.test(normalized) || !/[A-Za-z0-9]$/.test(normalized)) {
+    return {
+      error: 'Location must start and end with a letter or number',
+      normalized,
+    };
+  }
+  if (/[-,]\s*[-,]/.test(normalized)) {
+    return {
+      error: 'Location cannot contain consecutive commas or hyphens',
+      normalized,
+    };
+  }
+  if (/([A-Za-z])\1{2,}/i.test(normalized) || !hasMeaningfulRoomWords(normalized)) {
+    return {
+      error: 'Location must contain meaningful text',
+      normalized,
+    };
+  }
+  if (normalized.length > 150) {
+    return { error: 'Location cannot exceed 150 characters', normalized };
+  }
+  return { normalized };
+};
+
 // 1. Get all rooms (and optionally their availability for a specific date)
 export const getRooms = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -119,8 +299,37 @@ export const createBooking = async (req: Request, res: Response, next: NextFunct
       return next(new AppError('End time must be after start time', 400));
     }
 
-    const bookingDate = new Date(date);
-    bookingDate.setHours(0, 0, 0, 0);
+    if (!date) {
+      return next(new AppError('Booking date is required', 400));
+    }
+
+    let year: number;
+    let month: number;
+    let day: number;
+
+    if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      const [y, m, d] = date.split('-').map(Number);
+      year = y;
+      month = m - 1;
+      day = d;
+    } else {
+      const d = new Date(date);
+      if (isNaN(d.getTime())) {
+        return next(new AppError('Invalid booking date', 400));
+      }
+      year = d.getFullYear();
+      month = d.getMonth();
+      day = d.getDate();
+    }
+
+    const bookingDate = new Date(year, month, day, 0, 0, 0, 0);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    if (bookingDate.getTime() < today.getTime()) {
+      return next(new AppError('Cannot book a meeting room for a past date. Please select today or a future date.', 400));
+    }
+
     const nextDay = new Date(bookingDate);
     nextDay.setDate(bookingDate.getDate() + 1);
 
@@ -475,24 +684,61 @@ export const createRoom = async (req: Request, res: Response, next: NextFunction
   try {
     const { name, type, capacity, location, status } = req.body;
 
-    if (!name) return next(new AppError('Room name is required', 400));
-    if (capacity <= 0) return next(new AppError('Capacity must be greater than 0', 400));
+    const errors: Record<string, string> = {};
 
-    // Check for duplicate name
-    const existing = await Room.findOne({ name: { $regex: new RegExp('^' + name + '$', 'i') } });
-    if (existing) {
-      return next(new AppError('A room with this name already exists', 400));
+    const nameResult = validateRoomNameInput(name);
+    if (nameResult.error) {
+      errors.name = nameResult.error;
+    } else {
+      const existing = await Room.findOne({
+        name: { $regex: new RegExp(`^${escapeRoomRegex(nameResult.normalized)}$`, 'i') },
+      });
+      if (existing) {
+        errors.name = 'A room with this name already exists';
+      }
+    }
+
+    if (!type || typeof type !== 'string' || !ALLOWED_ROOM_TYPES.includes(type)) {
+      errors.type = 'Please select a valid room type';
+    }
+
+    const capacityResult = validateRoomCapacityInput(capacity);
+    if (capacityResult.error) {
+      errors.capacity = capacityResult.error;
+    }
+
+    const locationResult = validateRoomLocationInput(location);
+    if (locationResult.error) {
+      errors.location = locationResult.error;
+    }
+
+    const resolvedStatus = status === undefined || status === null || status === '' ? 'Active' : status;
+    if (!ALLOWED_ROOM_STATUSES.includes(resolvedStatus)) {
+      errors.status = 'Status must be Active or Inactive';
+    }
+
+    if (Object.keys(errors).length > 0) {
+      res.status(400).json({
+        success: false,
+        message: Object.values(errors)[0],
+        errors,
+      });
+      return;
     }
 
     const room = await Room.create({
-      name,
+      name: nameResult.normalized,
       type,
-      capacity,
-      location,
-      status: status || 'Active'
+      capacity: capacityResult.normalized,
+      location: locationResult.normalized,
+      status: resolvedStatus,
     });
 
-    res.status(201).json({ success: true, data: room });
+    res.status(201).json({
+      success: true,
+      data: room,
+      message: 'Room created successfully',
+    });
   } catch (error) {
     next(error);
   }
@@ -501,26 +747,86 @@ export const createRoom = async (req: Request, res: Response, next: NextFunction
 // 7. Update Room
 export const updateRoom = async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const existingRoom = await Room.findById(req.params.id);
+    if (!existingRoom) return next(new AppError('Room not found', 404));
+
     const { name, type, capacity, location, status } = req.body;
-    
-    if (name) {
-      const existing = await Room.findOne({ name: { $regex: new RegExp('^' + name + '$', 'i') }, _id: { $ne: req.params.id } });
-      if (existing) return next(new AppError('A room with this name already exists', 400));
+    const errors: Record<string, string> = {};
+    const updates: Record<string, any> = {};
+
+    if (name !== undefined) {
+      const nameResult = validateRoomNameInput(name);
+      if (nameResult.error) {
+        errors.name = nameResult.error;
+      } else {
+        const existing = await Room.findOne({
+          name: { $regex: new RegExp(`^${escapeRoomRegex(nameResult.normalized)}$`, 'i') },
+          _id: { $ne: req.params.id },
+        });
+        if (existing) {
+          errors.name = 'A room with this name already exists';
+        } else {
+          updates.name = nameResult.normalized;
+        }
+      }
     }
-    
-    if (capacity !== undefined && capacity <= 0) {
-      return next(new AppError('Capacity must be greater than 0', 400));
+
+    if (type !== undefined) {
+      if (!type || typeof type !== 'string' || !ALLOWED_ROOM_TYPES.includes(type)) {
+        errors.type = 'Please select a valid room type';
+      } else {
+        updates.type = type;
+      }
+    }
+
+    if (capacity !== undefined) {
+      const capacityResult = validateRoomCapacityInput(capacity);
+      if (capacityResult.error) {
+        errors.capacity = capacityResult.error;
+      } else {
+        updates.capacity = capacityResult.normalized;
+      }
+    }
+
+    if (location !== undefined) {
+      const locationResult = validateRoomLocationInput(location);
+      if (locationResult.error) {
+        errors.location = locationResult.error;
+      } else {
+        updates.location = locationResult.normalized;
+      }
+    }
+
+    if (status !== undefined) {
+      if (!ALLOWED_ROOM_STATUSES.includes(status)) {
+        errors.status = 'Status must be Active or Inactive';
+      } else {
+        updates.status = status;
+      }
+    }
+
+    if (Object.keys(errors).length > 0) {
+      res.status(400).json({
+        success: false,
+        message: Object.values(errors)[0],
+        errors,
+      });
+      return;
     }
 
     const room = await Room.findByIdAndUpdate(
       req.params.id,
-      { name, type, capacity, location, status },
+      updates,
       { new: true, runValidators: true }
     );
 
     if (!room) return next(new AppError('Room not found', 404));
 
-    res.status(200).json({ success: true, data: room });
+    res.status(200).json({
+      success: true,
+      data: room,
+      message: 'Room updated successfully',
+    });
   } catch (error) {
     next(error);
   }

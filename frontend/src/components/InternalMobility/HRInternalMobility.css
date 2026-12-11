@@ -371,3 +371,38 @@
   gap: 1rem;
   align-items: center;
 }
+
+.im-btn-outline:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.im-field-error {
+  color: #dc2626;
+  font-size: 0.8rem;
+  margin-top: 0.25rem;
+}
+
+.im-input.im-input-error {
+  border-color: #dc2626;
+}
+
+.im-form-error {
+  background-color: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.875rem;
+}
+
+.im-success-banner {
+  background-color: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+}

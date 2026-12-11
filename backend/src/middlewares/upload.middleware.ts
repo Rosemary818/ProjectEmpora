@@ -46,3 +46,35 @@ export const upload = multer({
     fileSize: 10 * 1024 * 1024, // 10 MB limit
   },
 });
+
+const documentFileFilter = (req: any, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  const allowedExts: Record<string, string[]> = {
+    '.pdf': ['application/pdf'],
+    '.docx': ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+    '.xlsx': ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+    '.jpg': ['image/jpeg'],
+    '.jpeg': ['image/jpeg'],
+    '.png': ['image/png'],
+  };
+
+  if (!ext || !allowedExts[ext]) {
+    cb(new AppError('Invalid file extension. Only PDF, DOCX, XLSX, JPG, and PNG files are allowed.', 400));
+    return;
+  }
+
+  if (!allowedExts[ext].includes(file.mimetype)) {
+    cb(new AppError('Invalid file type. Only PDF, DOCX, XLSX, JPG, and PNG files are allowed.', 400));
+    return;
+  }
+
+  cb(null, true);
+};
+
+export const documentUpload = multer({
+  storage: storage,
+  fileFilter: documentFileFilter,
+  limits: {
+    fileSize: 10 * 1024 * 1024, // 10 MB limit
+  },
+});

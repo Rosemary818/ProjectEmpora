@@ -15,9 +15,84 @@ const LeaveManagement = () => {
     relationship: 'Father',
   });
   const [document, setDocument] = useState(null);
+  const [dateErrors, setDateErrors] = useState({ startDate: '', endDate: '' });
+  const [reasonError, setReasonError] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
+
+  const getTodayDateString = () => {
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = String(today.getMonth() + 1).padStart(2, '0');
+    const day = String(today.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+
+  const todayDateStr = getTodayDateString();
+
+  const isValidDateInput = (value) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const [year, month, day] = value.split('-').map(Number);
+    const parsed = new Date(year, month - 1, day);
+    return (
+      parsed.getFullYear() === year &&
+      parsed.getMonth() === month - 1 &&
+      parsed.getDate() === day
+    );
+  };
+
+  const validateDateField = (name, value, startValue, todayStr = getTodayDateString()) => {
+    if (name === 'startDate') {
+      if (!value) return 'Start Date is required.';
+      if (!isValidDateInput(value)) return 'Please enter a valid Start Date.';
+      if (value < todayStr) return 'Start Date cannot be in the past. Please select today or a future date.';
+      return '';
+    }
+
+    if (name === 'endDate') {
+      if (!value) return 'End Date is required.';
+      if (!isValidDateInput(value)) return 'Please enter a valid End Date.';
+      if (value < todayStr) return 'End Date cannot be in the past. Please select today or a future date.';
+      if (startValue && isValidDateInput(startValue) && value < startValue) {
+        return 'End Date cannot be earlier than Start Date.';
+      }
+      return '';
+    }
+
+    return '';
+  };
+
+  const validateReasonField = (value) => {
+    const raw = typeof value === 'string' ? value : '';
+    if (raw === '') {
+      return 'Reason is required.';
+    }
+    if (raw.trim().length === 0) {
+      return 'Reason cannot contain only spaces.';
+    }
+
+    const normalized = raw.trim().replace(/\s+/g, ' ');
+
+    if (!/[A-Za-z]/.test(normalized)) {
+      if (/^-\d+(\.\d+)?$/.test(normalized)) {
+        return 'Reason cannot be a negative number and must contain at least one alphabetic character.';
+      }
+      if (/^\d+(\.\d+)?$/.test(normalized)) {
+        return 'Reason cannot contain numbers only and must contain at least one alphabetic character.';
+      }
+      if (!/[A-Za-z0-9]/.test(normalized)) {
+        return 'Reason cannot contain special characters alone and must contain at least one alphabetic character.';
+      }
+      return 'Reason must contain at least one alphabetic character.';
+    }
+
+    if (normalized.length > 250) {
+      return 'Reason cannot exceed 250 characters.';
+    }
+
+    return '';
+  };
 
   const fetchLeaves = async () => {
     try {
@@ -50,7 +125,53 @@ const LeaveManagement = () => {
   }, []);
 
   const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+    const { name, value } = e.target;
+    const nextFormData = { ...formData, [name]: value };
+    setFormData(nextFormData);
+
+    const currentToday = getTodayDateString();
+    if (name === 'startDate') {
+      const startError = validateDateField('startDate', value, value, currentToday);
+      setDateErrors((prev) => ({
+        startDate: startError,
+        endDate: nextFormData.endDate || prev.endDate
+          ? validateDateField('endDate', nextFormData.endDate, value, currentToday)
+          : ''
+      }));
+    } else if (name === 'endDate') {
+      const endError = validateDateField('endDate', value, nextFormData.startDate, currentToday);
+      setDateErrors((prev) => ({ ...prev, endDate: endError }));
+    } else if (name === 'reason') {
+      setReasonError(validateReasonField(value));
+    }
+  };
+
+  const handleReasonBlur = (e) => {
+    const { value } = e.target;
+    let nextValue = value;
+    if (value.trim().length > 0) {
+      nextValue = value.trim().replace(/\s+/g, ' ');
+      if (nextValue !== value) {
+        setFormData((prev) => ({ ...prev, reason: nextValue }));
+      }
+    }
+    setReasonError(validateReasonField(nextValue));
+  };
+
+  const handleDateBlur = (e) => {
+    const { name, value } = e.target;
+    const currentToday = getTodayDateString();
+    if (name === 'startDate') {
+      setDateErrors((prev) => ({
+        ...prev,
+        startDate: validateDateField('startDate', value, value, currentToday)
+      }));
+    } else if (name === 'endDate') {
+      setDateErrors((prev) => ({
+        ...prev,
+        endDate: validateDateField('endDate', value, formData.startDate, currentToday)
+      }));
+    }
   };
 
   const handleFileChange = (e) => {
@@ -80,8 +201,29 @@ const LeaveManagement = () => {
     e.preventDefault();
     setError('');
 
-    const start = new Date(formData.startDate);
-    const end = new Date(formData.endDate);
+    const currentToday = getTodayDateString();
+    const startDateError = validateDateField('startDate', formData.startDate, formData.startDate, currentToday);
+    const endDateError = validateDateField('endDate', formData.endDate, formData.startDate, currentToday);
+    const nextReason =
+      formData.reason.trim().length > 0
+        ? formData.reason.trim().replace(/\s+/g, ' ')
+        : formData.reason;
+    const nextReasonError = validateReasonField(nextReason);
+
+    if (nextReason !== formData.reason) {
+      setFormData((prev) => ({ ...prev, reason: nextReason }));
+    }
+    setDateErrors({ startDate: startDateError, endDate: endDateError });
+    setReasonError(nextReasonError);
+
+    if (startDateError || endDateError || nextReasonError) {
+      return;
+    }
+
+    const [sYear, sMonth, sDay] = formData.startDate.split('-').map(Number);
+    const [eYear, eMonth, eDay] = formData.endDate.split('-').map(Number);
+    const start = new Date(sYear, sMonth - 1, sDay);
+    const end = new Date(eYear, eMonth - 1, eDay);
     
     let days = 0;
     let curDate = new Date(start.getTime());
@@ -110,7 +252,7 @@ const LeaveManagement = () => {
     submitData.append('leaveType', formData.leaveType);
     submitData.append('startDate', formData.startDate);
     submitData.append('endDate', formData.endDate);
-    submitData.append('reason', formData.reason);
+    submitData.append('reason', nextReason);
     if (formData.leaveType === 'Bereavement Leave') {
       submitData.append('relationship', formData.relationship);
     }
@@ -132,6 +274,8 @@ const LeaveManagement = () => {
       if (response.ok) {
         setShowForm(false);
         setFormData({ leaveType: 'Casual Leave', startDate: '', endDate: '', reason: '', relationship: 'Father' });
+        setDateErrors({ startDate: '', endDate: '' });
+        setReasonError('');
         setDocument(null);
         fetchLeaves();
       } else {
@@ -160,7 +304,14 @@ const LeaveManagement = () => {
     <div className="lm-container">
       <div className="lm-header">
         <h2>Leave Management</h2>
-        <button className="lm-btn lm-btn-primary" onClick={() => setShowForm(!showForm)}>
+        <button
+          className="lm-btn lm-btn-primary"
+          onClick={() => {
+            setShowForm(!showForm);
+            setDateErrors({ startDate: '', endDate: '' });
+            setReasonError('');
+          }}
+        >
           {showForm ? 'Cancel' : 'Apply for Leave'}
         </button>
       </div>
@@ -223,11 +374,29 @@ const LeaveManagement = () => {
               <div className="lm-form-row">
                 <div className="lm-form-group">
                   <label>Start Date</label>
-                  <input type="date" name="startDate" value={formData.startDate} onChange={handleChange} required />
+                  <input
+                    type="date"
+                    name="startDate"
+                    value={formData.startDate}
+                    min={todayDateStr}
+                    onChange={handleChange}
+                    onBlur={handleDateBlur}
+                    required
+                  />
+                  {dateErrors.startDate && <span className="lm-field-error">{dateErrors.startDate}</span>}
                 </div>
                 <div className="lm-form-group">
                   <label>End Date</label>
-                  <input type="date" name="endDate" value={formData.endDate} onChange={handleChange} required />
+                  <input
+                    type="date"
+                    name="endDate"
+                    value={formData.endDate}
+                    min={formData.startDate && formData.startDate >= todayDateStr ? formData.startDate : todayDateStr}
+                    onChange={handleChange}
+                    onBlur={handleDateBlur}
+                    required
+                  />
+                  {dateErrors.endDate && <span className="lm-field-error">{dateErrors.endDate}</span>}
                 </div>
               </div>
               {formData.leaveType === 'Bereavement Leave' && (
@@ -257,9 +426,22 @@ const LeaveManagement = () => {
               )}
               <div className="lm-form-group">
                 <label>Reason</label>
-                <textarea name="reason" rows="3" value={formData.reason} onChange={handleChange} required placeholder="Please provide a reason..."></textarea>
+                <textarea
+                  name="reason"
+                  rows="3"
+                  value={formData.reason}
+                  onChange={handleChange}
+                  onBlur={handleReasonBlur}
+                  required
+                  placeholder="Please provide a reason..."
+                ></textarea>
+                {reasonError && <span className="lm-field-error">{reasonError}</span>}
               </div>
-              <button type="submit" className="lm-btn lm-btn-primary" disabled={loading}>
+              <button
+                type="submit"
+                className="lm-btn lm-btn-primary"
+                disabled={loading || Boolean(dateErrors.startDate || dateErrors.endDate || reasonError)}
+              >
                 {loading ? 'Submitting...' : 'Submit Request'}
               </button>
             </form>

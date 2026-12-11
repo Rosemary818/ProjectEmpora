@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './PolicyKnowledgeHub.css';
 import PolicyCard from './PolicyCard';
 import PolicyDetail from './PolicyDetail';
@@ -23,6 +23,8 @@ const PolicyKnowledgeHub = ({ userRole, user }) => {
   const [policies, setPolicies] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
+  const successTimerRef = useRef(null);
   
   // View states: 'list', 'detail', 'form'
   const [view, setView] = useState('list');
@@ -35,6 +37,24 @@ const PolicyKnowledgeHub = ({ userRole, user }) => {
   useEffect(() => {
     fetchPolicies();
   }, [categoryFilter, searchQuery]); // Refetch if using server-side search/filter, or just fetch once and filter client-side. We'll do server-side.
+
+  useEffect(() => {
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showSuccess = (message) => {
+    if (successTimerRef.current) {
+      clearTimeout(successTimerRef.current);
+    }
+    setSuccessMessage(message);
+    successTimerRef.current = setTimeout(() => {
+      setSuccessMessage('');
+    }, 5000);
+  };
 
   const fetchPolicies = async () => {
     setLoading(true);
@@ -62,6 +82,7 @@ const PolicyKnowledgeHub = ({ userRole, user }) => {
 
   const handleCreateNew = () => {
     setSelectedPolicy(null);
+    setSuccessMessage('');
     setView('form');
   };
 
@@ -132,16 +153,29 @@ const PolicyKnowledgeHub = ({ userRole, user }) => {
         },
         body: JSON.stringify(formData)
       });
+
+      const data = await res.json();
       
       if (res.ok) {
         fetchPolicies();
         setView('list');
+        showSuccess(
+          data.message ||
+            (policyId ? 'Policy updated successfully' : 'Policy created successfully')
+        );
+        return { ok: true };
       } else {
-        const data = await res.json();
-        alert(data.message || 'Failed to save policy');
+        return {
+          ok: false,
+          message: data.message || 'Failed to save policy',
+          errors: data.errors
+        };
       }
     } catch (err) {
-      alert('Error saving policy');
+      return {
+        ok: false,
+        message: 'Network error. Please try again.'
+      };
     }
   };
 
@@ -184,6 +218,7 @@ const PolicyKnowledgeHub = ({ userRole, user }) => {
           </div>
 
           {error && <div className="pkh-badge pkh-badge-inactive" style={{ marginBottom: '1rem', padding: '1rem', display: 'block' }}>{error}</div>}
+          {successMessage && <div className="pkh-alert-success">{successMessage}</div>}
 
           {loading ? (
             <div className="pkh-empty-state">Loading policies...</div>
@@ -221,6 +256,7 @@ const PolicyKnowledgeHub = ({ userRole, user }) => {
       {view === 'form' && (
         <PolicyForm 
           policy={selectedPolicy}
+          existingPolicies={policies}
           onSave={handleSavePolicy}
           onCancel={() => setView('list')}
         />

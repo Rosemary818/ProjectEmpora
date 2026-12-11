@@ -62,7 +62,16 @@ export const calculateBookingStatus = (booking) => {
   }
 };
 
+export const getTodayDateString = () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 const MeetingRooms = ({ userRole, user }) => {
+  const todayDateStr = getTodayDateString();
   const [rooms, setRooms] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
@@ -82,7 +91,7 @@ const MeetingRooms = ({ userRole, user }) => {
     title: '',
     meetingType: userRole === 'Manager' ? 'Team Meeting' : 'Individual Meeting',
     roomId: '',
-    date: new Date().toISOString().split('T')[0],
+    date: getTodayDateString(),
     startTime: '10:00',
     endTime: '11:00',
     participants: [],
@@ -309,8 +318,29 @@ const MeetingRooms = ({ userRole, user }) => {
     }
   };
 
+  const handleOpenBookModal = () => {
+    const currentToday = getTodayDateString();
+    setBookingForm(prev => {
+      let targetDate = prev.date;
+      if (!targetDate || targetDate < currentToday) {
+        targetDate = (selectedDate && selectedDate >= currentToday) ? selectedDate : currentToday;
+      }
+      return {
+        ...prev,
+        date: targetDate
+      };
+    });
+    setError(null);
+    setShowModal(true);
+  };
+
   const handleCreateBooking = async (e) => {
     e.preventDefault();
+    const currentToday = getTodayDateString();
+    if (bookingForm.date < currentToday) {
+      setError('Cannot book a meeting room for a past date. Please select today or a future date.');
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -327,6 +357,24 @@ const MeetingRooms = ({ userRole, user }) => {
         setShowModal(false);
         fetchRooms();
         fetchBookings();
+        setBookingForm({
+          title: '',
+          meetingType: userRole === 'Manager' ? 'Team Meeting' : 'Individual Meeting',
+          roomId: '',
+          date: getTodayDateString(),
+          startTime: '10:00',
+          endTime: '11:00',
+          participants: [],
+          clientName: '',
+          clientContact: '',
+          hasVisitor: false,
+          visitorName: '',
+          visitorCompany: '',
+          visitorEmail: '',
+          visitorPhone: '',
+          preferredCapacity: '',
+          preferredRoomId: ''
+        });
       } else {
         setError(data.error || data.message || 'Failed to create booking');
       }
@@ -462,7 +510,7 @@ const MeetingRooms = ({ userRole, user }) => {
             onChange={(e) => setSelectedDate(e.target.value)}
           />
         </div>
-        <button className="mr-btn-primary" onClick={() => setShowModal(true)}>
+        <button className="mr-btn-primary" onClick={handleOpenBookModal}>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
           Book Room
         </button>
@@ -742,6 +790,7 @@ const MeetingRooms = ({ userRole, user }) => {
                 <input 
                   type="date" 
                   className="mr-form-control"
+                  min={todayDateStr}
                   value={bookingForm.date}
                   onChange={(e) => {
                     setBookingForm({...bookingForm, date: e.target.value});

@@ -58,6 +58,37 @@ const roomBookingSchema = new Schema<IRoomBooking>(
     date: {
       type: Date,
       required: true,
+      validate: {
+        validator: function (this: any, val: Date) {
+          if (this && this.isNew === false) {
+            return true;
+          }
+          if (!val) return false;
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+
+          let year: number;
+          let month: number;
+          let day: number;
+
+          if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
+            const [y, m, d] = (val as string).split('-').map(Number);
+            year = y;
+            month = m - 1;
+            day = d;
+          } else {
+            const d = new Date(val);
+            if (isNaN(d.getTime())) return false;
+            year = d.getFullYear();
+            month = d.getMonth();
+            day = d.getDate();
+          }
+
+          const bookingDate = new Date(year, month, day, 0, 0, 0, 0);
+          return bookingDate.getTime() >= today.getTime();
+        },
+        message: 'Cannot book a meeting room for a past date',
+      },
     },
     startTime: {
       type: String,

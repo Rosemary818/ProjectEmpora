@@ -399,7 +399,7 @@ export const getEmployeeDashboard = async (req: Request, res: Response, next: Ne
       .slice(0, 5);
 
     // Get unique managers from the assigned projects
-    const managers = Array.from(new Map(projects.filter(p => p.managerId).map(p => [p.managerId._id.toString(), p.managerId])).values());
+    const managers = Array.from(new Map(projects.filter(p => p.managerId).map(p => [p.managerId!._id.toString(), p.managerId])).values());
 
     res.status(200).json({
       success: true,

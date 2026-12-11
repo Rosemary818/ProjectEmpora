@@ -1,7 +1,364 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './HRInternalMobility.css';
 import ScheduleInternalInterviewModal from './ScheduleInternalInterviewModal';
 import { API_BASE_URL } from '../../config/api';
+
+const ALLOWED_EMPLOYMENT_TYPES = ['Full-time', 'Part-time', 'Contract', 'Internship'];
+const ALLOWED_OPPORTUNITY_STATUSES = ['Draft', 'Published', 'Closed'];
+const MAX_VACANCIES = 100;
+const MAX_EXPERIENCE_YEARS = 50;
+const MAX_REQUIRED_SKILLS = 20;
+
+const INITIAL_FORM_DATA = {
+  title: '',
+  departmentId: '',
+  designationId: '',
+  employmentType: 'Full-time',
+  vacancies: '1',
+  experienceRequired: '',
+  requiredSkills: '',
+  description: '',
+  responsibilities: '',
+  qualifications: '',
+  deadline: '',
+  status: 'Draft'
+};
+
+const EMPTY_FIELD_ERRORS = {
+  title: '',
+  departmentId: '',
+  designationId: '',
+  employmentType: '',
+  vacancies: '',
+  experienceRequired: '',
+  requiredSkills: '',
+  deadline: '',
+  status: '',
+  description: '',
+  responsibilities: '',
+  qualifications: ''
+};
+
+const getTodayDateString = () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const formatDateToLocalYMD = (value) => {
+  if (!value) return '';
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+    return value.trim();
+  }
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return '';
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const normalizeMultilineText = (value) =>
+  value
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trim().replace(/\s{2,}/g, ' '))
+    .join('\n')
+    .trim()
+    .replace(/\n{3,}/g, '\n\n');
+
+const hasMeaningfulWords = (text) => {
+  const words = text.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const alphaWords = words.filter((w) => /^[A-Za-z]+$/.test(w));
+  if (alphaWords.length === 0) {
+    return words.some((w) => /[A-Za-z]{2,}/.test(w) && !/^([bcdfghjkmnpqrstvwxyz])\1/i.test(w));
+  }
+  return alphaWords.some((w) => {
+    if (/^([bcdfghjkmnpqrstvwxyz])\1/i.test(w)) return false;
+    if (w.length >= 3 && !/[aeiouyAEIOUY]/.test(w)) return false;
+    return true;
+  });
+};
+
+const hasRepeatedMeaninglessLetters = (text) => {
+  const words = text.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  return words.some((w) => w.toLowerCase() !== 'www' && /([A-Za-z])\1{2,}/i.test(w));
+};
+
+const validateOpportunityTextArea = (value, label, minLength, maxLength) => {
+  const raw = typeof value === 'string' ? value : '';
+  if (raw.trim().length === 0) {
+    return raw.length > 0
+      ? `${label} cannot be empty or contain only spaces`
+      : `${label} is required`;
+  }
+  const normalized = normalizeMultilineText(raw);
+  if (!/[A-Za-z]/.test(normalized)) {
+    if (/^-?\d+(\.\d+)?$/.test(normalized)) {
+      return `${label} cannot contain numbers only; it must include meaningful text`;
+    }
+    if (!/[A-Za-z0-9]/.test(normalized)) {
+      return `${label} cannot contain special characters alone; it must include meaningful text`;
+    }
+    return `${label} must contain at least one alphabetic character`;
+  }
+  if (
+    /^-[^\s]/.test(normalized) ||
+    !/^[A-Za-z0-9"'(*•[-]/u.test(normalized) ||
+    (normalized.startsWith('-') && !/^-\s+[A-Za-z0-9]/.test(normalized))
+  ) {
+    return `${label} must begin with meaningful text`;
+  }
+  if (/([A-Za-z])\1{3,}/i.test(normalized)) {
+    return `${label} must contain meaningful text without repeated random characters`;
+  }
+  if (!hasMeaningfulWords(normalized)) {
+    return `${label} must contain meaningful text`;
+  }
+  if (normalized.length < minLength) {
+    return `${label} must be at least ${minLength} characters`;
+  }
+  if (normalized.length > maxLength) {
+    return `${label} cannot exceed ${maxLength.toLocaleString('en-US')} characters`;
+  }
+  return '';
+};
+
+const validateOpportunityField = (fieldName, value, context = {}) => {
+  const {
+    departments = [],
+    designations = [],
+    departmentId = '',
+    vacanciesBadInput = false
+  } = context;
+
+  if (fieldName === 'title') {
+    const raw = typeof value === 'string' ? value : '';
+    if (raw.trim().length === 0) {
+      return raw.length > 0
+        ? 'Job title cannot be empty or contain only spaces'
+        : 'Job title is required';
+    }
+    const normalized = raw.trim().replace(/\s+/g, ' ');
+    if (!/^[A-Za-z0-9 ,.:;'"()&/+?#!-]+$/.test(normalized)) {
+      return 'Job title can only contain letters, numbers, spaces, and standard punctuation';
+    }
+    if (!/[A-Za-z]/.test(normalized)) {
+      return /^\d+$/.test(normalized)
+        ? 'Job title cannot contain numbers only; it must include at least one letter'
+        : 'Job title must contain at least one alphabetic character';
+    }
+    if (!/^[A-Za-z0-9]/.test(normalized) || /[-,:;&/]$/.test(normalized)) {
+      return 'Job title must start with a letter or number and cannot end with trailing punctuation';
+    }
+    if (/([.,:;'"()&/!?-])\1+/.test(normalized) || /-\s*-/.test(normalized)) {
+      return 'Job title cannot contain repeated or consecutive punctuation';
+    }
+    if (hasRepeatedMeaninglessLetters(normalized)) {
+      return 'Job title must contain meaningful text without repeated random characters';
+    }
+    if (!hasMeaningfulWords(normalized)) {
+      return 'Job title must contain meaningful text';
+    }
+    if (normalized.length < 3) {
+      return 'Job title must be at least 3 characters';
+    }
+    if (normalized.length > 100) {
+      return 'Job title cannot exceed 100 characters';
+    }
+    return '';
+  }
+
+  if (fieldName === 'departmentId') {
+    if (!value) {
+      return 'Please select a valid department';
+    }
+    if (departments.length > 0) {
+      const dept = departments.find((d) => d._id === value);
+      if (!dept || (dept.status && dept.status !== 'Active')) {
+        return 'Please select a valid active department';
+      }
+    }
+    return '';
+  }
+
+  if (fieldName === 'designationId') {
+    if (!departmentId) {
+      return 'Please select a department first';
+    }
+    if (!value) {
+      return 'Please select a valid designation';
+    }
+    if (designations.length > 0) {
+      const desig = designations.find(
+        (d) =>
+          d._id === value &&
+          (!d.status || d.status === 'Active') &&
+          (d.departmentId === departmentId || d.departmentId?._id === departmentId)
+      );
+      if (!desig) {
+        return 'Selected designation does not belong to the chosen department';
+      }
+    }
+    return '';
+  }
+
+  if (fieldName === 'employmentType') {
+    if (!value || !ALLOWED_EMPLOYMENT_TYPES.includes(value)) {
+      return 'Please select a valid employment type';
+    }
+    return '';
+  }
+
+  if (fieldName === 'vacancies') {
+    if (vacanciesBadInput) {
+      return 'Vacancies must be a positive whole number';
+    }
+    const raw = String(value ?? '').trim();
+    if (!raw) {
+      return 'Vacancies is required';
+    }
+    if (!/^\d+$/.test(raw)) {
+      return 'Vacancies must be a positive whole number';
+    }
+    const num = Number(raw);
+    if (num < 1) {
+      return 'Vacancies must be at least 1';
+    }
+    if (num > MAX_VACANCIES) {
+      return `Vacancies cannot exceed ${MAX_VACANCIES}`;
+    }
+    return '';
+  }
+
+  if (fieldName === 'experienceRequired') {
+    const raw = String(value ?? '').trim();
+    if (!raw) {
+      return 'Experience required is required';
+    }
+    if (!/^\d+(\.\d{1,2})?$/.test(raw)) {
+      return 'Experience must be a valid non-negative number (e.g., 0, 1.5, or 3)';
+    }
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num < 0) {
+      return 'Experience cannot be negative';
+    }
+    if (num > MAX_EXPERIENCE_YEARS) {
+      return `Experience cannot exceed ${MAX_EXPERIENCE_YEARS} years`;
+    }
+    return '';
+  }
+
+  if (fieldName === 'requiredSkills') {
+    const raw = typeof value === 'string' ? value : '';
+    if (!raw.trim()) {
+      return raw.length > 0
+        ? 'Required skills cannot contain only spaces'
+        : 'At least one required skill is required';
+    }
+    const entries = raw.split(',');
+    if (entries.length > MAX_REQUIRED_SKILLS) {
+      return `You can specify at most ${MAX_REQUIRED_SKILLS} skills`;
+    }
+    const seen = new Set();
+    for (const entry of entries) {
+      const skill = entry.trim().replace(/\s+/g, ' ');
+      if (!skill) {
+        return 'Skill entries cannot be empty (remove extra commas)';
+      }
+      if (!/^[A-Za-z0-9 .+#/-]+$/.test(skill)) {
+        return `Invalid skill "${skill}". Use letters, numbers, spaces, or standard tech symbols (. + # / -)`;
+      }
+      if (!/[A-Za-z]/.test(skill)) {
+        return `Skill "${skill}" must contain at least one alphabetic character`;
+      }
+      if (
+        /^-[^\s]*/.test(skill) ||
+        /-\s*-/.test(skill) ||
+        hasRepeatedMeaninglessLetters(skill) ||
+        /^([bcdfghjkmnpqrstvwxyz])\1[a-z]/i.test(skill)
+      ) {
+        return `Skill "${skill}" must be a valid skill name`;
+      }
+      if (skill.length > 50) {
+        return `Skill "${skill}" cannot exceed 50 characters`;
+      }
+      const key = skill.toLowerCase();
+      if (seen.has(key)) {
+        return `Duplicate skill "${skill}" is not allowed`;
+      }
+      seen.add(key);
+    }
+    return '';
+  }
+
+  if (fieldName === 'deadline') {
+    const raw = typeof value === 'string' ? value.trim() : '';
+    if (!raw) {
+      return 'Application deadline is required';
+    }
+    const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    if (!ymdMatch) {
+      return 'Please enter a valid application deadline';
+    }
+    const year = Number(ymdMatch[1]);
+    const month = Number(ymdMatch[2]);
+    const day = Number(ymdMatch[3]);
+    const parsed = new Date(year, month - 1, day, 0, 0, 0, 0);
+    if (
+      parsed.getFullYear() !== year ||
+      parsed.getMonth() !== month - 1 ||
+      parsed.getDate() !== day
+    ) {
+      return 'Please enter a valid application deadline';
+    }
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (parsed.getTime() < today.getTime()) {
+      return 'Application deadline cannot be in the past';
+    }
+    return '';
+  }
+
+  if (fieldName === 'status') {
+    if (!value || !ALLOWED_OPPORTUNITY_STATUSES.includes(value)) {
+      return 'Status must be Draft, Published, or Closed';
+    }
+    return '';
+  }
+
+  if (fieldName === 'description') {
+    return validateOpportunityTextArea(value, 'Job description', 20, 10000);
+  }
+  if (fieldName === 'responsibilities') {
+    return validateOpportunityTextArea(value, 'Responsibilities', 10, 5000);
+  }
+  if (fieldName === 'qualifications') {
+    return validateOpportunityTextArea(value, 'Qualifications', 10, 5000);
+  }
+
+  return '';
+};
+
+const validateAllOpportunityFields = (data, context = {}) => {
+  const fullContext = { ...context, departmentId: data.departmentId };
+  return {
+    title: validateOpportunityField('title', data.title, fullContext),
+    departmentId: validateOpportunityField('departmentId', data.departmentId, fullContext),
+    designationId: validateOpportunityField('designationId', data.designationId, fullContext),
+    employmentType: validateOpportunityField('employmentType', data.employmentType, fullContext),
+    vacancies: validateOpportunityField('vacancies', data.vacancies, fullContext),
+    experienceRequired: validateOpportunityField('experienceRequired', data.experienceRequired, fullContext),
+    requiredSkills: validateOpportunityField('requiredSkills', data.requiredSkills, fullContext),
+    deadline: validateOpportunityField('deadline', data.deadline, fullContext),
+    status: validateOpportunityField('status', data.status, fullContext),
+    description: validateOpportunityField('description', data.description, fullContext),
+    responsibilities: validateOpportunityField('responsibilities', data.responsibilities, fullContext),
+    qualifications: validateOpportunityField('qualifications', data.qualifications, fullContext)
+  };
+};
 
 const HRInternalMobility = ({ user }) => {
   const [activeTab, setActiveTab] = useState('applications'); // 'opportunities', 'applications'
@@ -10,6 +367,8 @@ const HRInternalMobility = ({ user }) => {
   const [departments, setDepartments] = useState([]);
   const [designations, setDesignations] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [successMessage, setSuccessMessage] = useState('');
+  const [formError, setFormError] = useState('');
 
   // Filters state
   const [searchQuery, setSearchQuery] = useState('');
@@ -25,19 +384,36 @@ const HRInternalMobility = ({ user }) => {
   const [selectedApp, setSelectedApp] = useState(null);
   const [rejectionReason, setRejectionReason] = useState('');
   
-  const [formData, setFormData] = useState({
-    title: '', departmentId: '', designationId: '', employmentType: 'Full-time',
-    vacancies: 1, experienceRequired: '', requiredSkills: '', description: '',
-    responsibilities: '', qualifications: '', deadline: '', status: 'Draft'
-  });
+  const [formData, setFormData] = useState(INITIAL_FORM_DATA);
+  const [fieldErrors, setFieldErrors] = useState(EMPTY_FIELD_ERRORS);
+  const [vacanciesBadInput, setVacanciesBadInput] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [editingId, setEditingId] = useState(null);
+
+  const isSubmittingRef = useRef(false);
+  const successTimerRef = useRef(null);
 
   // Interview Modal state
   const [interviewModalApp, setInterviewModalApp] = useState(null);
 
   useEffect(() => {
     fetchInitialData();
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+    };
   }, []);
+
+  const showSuccess = (message) => {
+    if (successTimerRef.current) {
+      clearTimeout(successTimerRef.current);
+    }
+    setSuccessMessage(message);
+    successTimerRef.current = setTimeout(() => {
+      setSuccessMessage('');
+    }, 5000);
+  };
 
   const fetchInitialData = async () => {
     setLoading(true);
@@ -64,48 +440,200 @@ const HRInternalMobility = ({ user }) => {
     }
   };
 
+  const activeDepartments = departments.filter((d) => !d.status || d.status === 'Active');
+
+  const getFilteredDesignations = (deptId) =>
+    designations.filter(
+      (d) =>
+        (!d.status || d.status === 'Active') &&
+        (d.departmentId === deptId || d.departmentId?._id === deptId)
+    );
+
   const handleOpenForm = (opp = null) => {
+    setFormError('');
+    setFieldErrors(EMPTY_FIELD_ERRORS);
+    setVacanciesBadInput(false);
+
     if (opp) {
       setFormData({
-        title: opp.title, departmentId: opp.departmentId?._id || opp.departmentId,
-        designationId: opp.designationId?._id || opp.designationId, employmentType: opp.employmentType,
-        vacancies: opp.vacancies, experienceRequired: opp.experienceRequired,
-        requiredSkills: Array.isArray(opp.requiredSkills) ? opp.requiredSkills.join(', ') : opp.requiredSkills,
-        description: opp.description, responsibilities: opp.responsibilities,
-        qualifications: opp.qualifications, deadline: new Date(opp.deadline).toISOString().split('T')[0], status: opp.status
+        title: opp.title || '',
+        departmentId: opp.departmentId?._id || opp.departmentId || '',
+        designationId: opp.designationId?._id || opp.designationId || '',
+        employmentType: opp.employmentType || 'Full-time',
+        vacancies: opp.vacancies !== undefined && opp.vacancies !== null ? String(opp.vacancies) : '1',
+        experienceRequired: opp.experienceRequired !== undefined && opp.experienceRequired !== null ? String(opp.experienceRequired) : '',
+        requiredSkills: Array.isArray(opp.requiredSkills) ? opp.requiredSkills.join(', ') : (opp.requiredSkills || ''),
+        description: opp.description || '',
+        responsibilities: opp.responsibilities || '',
+        qualifications: opp.qualifications || '',
+        deadline: formatDateToLocalYMD(opp.deadline),
+        status: opp.status || 'Draft'
       });
       setEditingId(opp._id);
     } else {
-      setFormData({
-        title: '', departmentId: '', designationId: '', employmentType: 'Full-time',
-        vacancies: 1, experienceRequired: '', requiredSkills: '', description: '',
-        responsibilities: '', qualifications: '', deadline: '', status: 'Draft'
-      });
+      setFormData(INITIAL_FORM_DATA);
       setEditingId(null);
     }
     setShowFormModal(true);
   };
 
+  const handleCloseFormModal = () => {
+    if (isSubmitting) return;
+    setShowFormModal(false);
+    setFormError('');
+    setFieldErrors(EMPTY_FIELD_ERRORS);
+    setVacanciesBadInput(false);
+  };
+
+  const handleFormFieldChange = (name, rawValue, badInput = false) => {
+    let nextValue = rawValue;
+    if (name === 'title') {
+      nextValue = rawValue.replace(/ {2,}/g, ' ');
+    }
+
+    const nextVacanciesBadInput = name === 'vacancies' ? badInput : vacanciesBadInput;
+    if (name === 'vacancies') {
+      setVacanciesBadInput(badInput);
+    }
+
+    const nextData =
+      name === 'departmentId'
+        ? { ...formData, departmentId: nextValue, designationId: '' }
+        : { ...formData, [name]: nextValue };
+
+    setFormData(nextData);
+    setFormError('');
+
+    const ctx = {
+      departments,
+      designations,
+      departmentId: nextData.departmentId,
+      vacanciesBadInput: nextVacanciesBadInput
+    };
+    const nextErr = validateOpportunityField(name, nextValue, ctx);
+
+    setFieldErrors((prev) => {
+      const updated = { ...prev, [name]: nextErr };
+      if (name === 'departmentId') {
+        updated.designationId = '';
+      }
+      return updated;
+    });
+  };
+
+  const handleFormFieldBlur = (name) => {
+    let nextValue = formData[name];
+
+    if (name === 'title' || name === 'experienceRequired') {
+      nextValue = (typeof nextValue === 'string' ? nextValue : '').trim().replace(/\s+/g, ' ');
+      setFormData((prev) => ({ ...prev, [name]: nextValue }));
+    } else if (name === 'requiredSkills') {
+      nextValue = (typeof nextValue === 'string' ? nextValue : '')
+        .split(',')
+        .map((s) => s.trim().replace(/\s+/g, ' '))
+        .join(', ');
+      setFormData((prev) => ({ ...prev, requiredSkills: nextValue }));
+    } else if (name === 'description' || name === 'responsibilities' || name === 'qualifications') {
+      nextValue = normalizeMultilineText(typeof nextValue === 'string' ? nextValue : '');
+      setFormData((prev) => ({ ...prev, [name]: nextValue }));
+    }
+
+    const nextErr = validateOpportunityField(name, nextValue, {
+      departments,
+      designations,
+      departmentId: formData.departmentId,
+      vacanciesBadInput
+    });
+    setFieldErrors((prev) => ({ ...prev, [name]: nextErr }));
+  };
+
+  const isFormValid = Object.values(
+    validateAllOpportunityFields(formData, {
+      departments,
+      designations,
+      vacanciesBadInput
+    })
+  ).every((err) => !err);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const dataToSend = {
+    if (isSubmittingRef.current || isSubmitting) return;
+
+    const normalizedFormData = {
       ...formData,
-      requiredSkills: formData.requiredSkills.split(',').map(s => s.trim()).filter(Boolean)
+      title: formData.title.trim().replace(/\s+/g, ' '),
+      experienceRequired: String(formData.experienceRequired ?? '').trim(),
+      requiredSkills: (typeof formData.requiredSkills === 'string' ? formData.requiredSkills : '')
+        .split(',')
+        .map((s) => s.trim().replace(/\s+/g, ' '))
+        .join(', '),
+      description: normalizeMultilineText(formData.description),
+      responsibilities: normalizeMultilineText(formData.responsibilities),
+      qualifications: normalizeMultilineText(formData.qualifications),
+      deadline: formData.deadline.trim()
     };
-    const url = editingId ? `${API_BASE_URL}/api/internal-mobility/hr/opportunities/${editingId}` : `${API_BASE_URL}/api/internal-mobility/hr/opportunities`;
+
+    const nextErrors = validateAllOpportunityFields(normalizedFormData, {
+      departments,
+      designations,
+      vacanciesBadInput
+    });
+    setFieldErrors(nextErrors);
+
+    if (Object.values(nextErrors).some(Boolean)) {
+      setFormError('Please fix the highlighted validation errors before saving.');
+      return;
+    }
+
+    const dataToSend = {
+      ...normalizedFormData,
+      vacancies: Number(normalizedFormData.vacancies),
+      requiredSkills: normalizedFormData.requiredSkills
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    };
+    const url = editingId
+      ? `${API_BASE_URL}/api/internal-mobility/hr/opportunities/${editingId}`
+      : `${API_BASE_URL}/api/internal-mobility/hr/opportunities`;
+
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    setFormError('');
+
     try {
       const res = await fetch(url, {
         method: editingId ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('accessToken')}` },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('accessToken')}`
+        },
         body: JSON.stringify(dataToSend)
       });
       const data = await res.json();
       if (data.success) {
         setShowFormModal(false);
+        setFormData(INITIAL_FORM_DATA);
+        setFieldErrors(EMPTY_FIELD_ERRORS);
+        setVacanciesBadInput(false);
+        showSuccess(
+          data.message ||
+            (editingId
+              ? 'Internal opportunity updated successfully'
+              : 'Internal opportunity created successfully')
+        );
         fetchInitialData();
-      } else alert(data.message);
-    } catch (error) {
-      console.error('Error saving opportunity:', error);
+      } else {
+        if (data.errors && typeof data.errors === 'object') {
+          setFieldErrors((prev) => ({ ...prev, ...data.errors }));
+        }
+        setFormError(data.message || 'Failed to save internal opportunity');
+      }
+    } catch {
+      setFormError('Failed to save internal opportunity. Please try again.');
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
@@ -223,6 +751,12 @@ const HRInternalMobility = ({ user }) => {
           </button>
         )}
       </div>
+
+      {successMessage && (
+        <div className="im-success-banner" role="status">
+          {successMessage}
+        </div>
+      )}
 
       <div className="im-tabs-container">
         <button className={`im-tab ${activeTab === 'applications' ? 'active' : ''}`} onClick={() => setActiveTab('applications')}>
@@ -549,95 +1083,208 @@ const HRInternalMobility = ({ user }) => {
 
       {/* Opportunity Form Modal */}
       {showFormModal && (
-        <div className="im-modal-overlay" onClick={() => setShowFormModal(false)}>
+        <div className="im-modal-overlay" onClick={handleCloseFormModal}>
           <div className="im-modal-content" onClick={e => e.stopPropagation()}>
             <div className="im-modal-header">
               <h3>{editingId ? 'Edit Opportunity' : 'Create Internal Opportunity'}</h3>
-              <button className="im-btn-close" onClick={() => setShowFormModal(false)}>✕</button>
+              <button type="button" className="im-btn-close" onClick={handleCloseFormModal} disabled={isSubmitting}>✕</button>
             </div>
             <div className="im-modal-body">
-              <form onSubmit={handleSubmit} className="im-form-grid">
+              {formError && (
+                <div className="im-form-error" role="alert">
+                  {formError}
+                </div>
+              )}
+              <form noValidate onSubmit={handleSubmit} className="im-form-grid">
                 <div className="im-form-group">
-                  <label>Job Title</label>
-                  <input type="text" value={formData.title} onChange={e => setFormData({...formData, title: e.target.value})} required className="im-input" />
+                  <label>Job Title *</label>
+                  <input
+                    type="text"
+                    value={formData.title}
+                    onChange={e => handleFormFieldChange('title', e.target.value)}
+                    onBlur={() => handleFormFieldBlur('title')}
+                    maxLength={100}
+                    required
+                    className={`im-input ${fieldErrors.title ? 'im-input-error' : ''}`}
+                  />
+                  {fieldErrors.title && <span className="im-field-error">{fieldErrors.title}</span>}
                 </div>
                 
                 <div className="im-form-group">
-                  <label>Department</label>
-                  <select value={formData.departmentId} onChange={e => setFormData({...formData, departmentId: e.target.value, designationId: ''})} required className="im-input">
+                  <label>Department *</label>
+                  <select
+                    value={formData.departmentId}
+                    onChange={e => handleFormFieldChange('departmentId', e.target.value)}
+                    onBlur={() => handleFormFieldBlur('departmentId')}
+                    required
+                    className={`im-input ${fieldErrors.departmentId ? 'im-input-error' : ''}`}
+                  >
                     <option value="">Select Department</option>
-                    {departments.map(d => <option key={d._id} value={d._id}>{d.departmentName}</option>)}
+                    {activeDepartments.map(d => <option key={d._id} value={d._id}>{d.departmentName}</option>)}
                   </select>
+                  {fieldErrors.departmentId && <span className="im-field-error">{fieldErrors.departmentId}</span>}
                 </div>
                 
                 <div className="im-form-group">
-                  <label>Designation</label>
-                  <select value={formData.designationId} onChange={e => setFormData({...formData, designationId: e.target.value})} required className="im-input" disabled={!formData.departmentId}>
+                  <label>Designation *</label>
+                  <select
+                    value={formData.designationId}
+                    onChange={e => handleFormFieldChange('designationId', e.target.value)}
+                    onBlur={() => handleFormFieldBlur('designationId')}
+                    required
+                    className={`im-input ${fieldErrors.designationId ? 'im-input-error' : ''}`}
+                    disabled={!formData.departmentId}
+                  >
                     <option value="">{formData.departmentId ? 'Select Designation' : 'Select a Department First'}</option>
-                    {designations
-                      .filter(d => d.departmentId === formData.departmentId || (d.departmentId && d.departmentId._id === formData.departmentId))
-                      .map(d => <option key={d._id} value={d._id}>{d.designationName}</option>)}
+                    {getFilteredDesignations(formData.departmentId).map(d => (
+                      <option key={d._id} value={d._id}>{d.designationName}</option>
+                    ))}
                   </select>
+                  {fieldErrors.designationId && <span className="im-field-error">{fieldErrors.designationId}</span>}
                 </div>
 
                 <div className="im-form-group">
-                  <label>Employment Type</label>
-                  <select value={formData.employmentType} onChange={e => setFormData({...formData, employmentType: e.target.value})} className="im-input">
+                  <label>Employment Type *</label>
+                  <select
+                    value={formData.employmentType}
+                    onChange={e => handleFormFieldChange('employmentType', e.target.value)}
+                    onBlur={() => handleFormFieldBlur('employmentType')}
+                    className={`im-input ${fieldErrors.employmentType ? 'im-input-error' : ''}`}
+                  >
                     <option value="Full-time">Full-time</option>
                     <option value="Part-time">Part-time</option>
                     <option value="Contract">Contract</option>
                     <option value="Internship">Internship</option>
                   </select>
+                  {fieldErrors.employmentType && <span className="im-field-error">{fieldErrors.employmentType}</span>}
                 </div>
 
                 <div className="im-form-group">
-                  <label>Vacancies</label>
-                  <input type="number" min="1" value={formData.vacancies} onChange={e => setFormData({...formData, vacancies: e.target.value})} required className="im-input" />
+                  <label>Vacancies *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max={MAX_VACANCIES}
+                    step="1"
+                    value={formData.vacancies}
+                    onChange={e => handleFormFieldChange('vacancies', e.target.value, Boolean(e.target.validity?.badInput))}
+                    onBlur={() => handleFormFieldBlur('vacancies')}
+                    required
+                    className={`im-input ${fieldErrors.vacancies ? 'im-input-error' : ''}`}
+                  />
+                  {fieldErrors.vacancies && <span className="im-field-error">{fieldErrors.vacancies}</span>}
                 </div>
 
                 <div className="im-form-group">
-                  <label>Experience Required</label>
-                  <input type="text" placeholder="e.g., 2-4 years" value={formData.experienceRequired} onChange={e => setFormData({...formData, experienceRequired: e.target.value})} required className="im-input" />
+                  <label>Experience Required (Years) *</label>
+                  <input
+                    type="text"
+                    placeholder="e.g., 2 or 1.5"
+                    value={formData.experienceRequired}
+                    onChange={e => handleFormFieldChange('experienceRequired', e.target.value)}
+                    onBlur={() => handleFormFieldBlur('experienceRequired')}
+                    required
+                    className={`im-input ${fieldErrors.experienceRequired ? 'im-input-error' : ''}`}
+                  />
+                  {fieldErrors.experienceRequired && <span className="im-field-error">{fieldErrors.experienceRequired}</span>}
                 </div>
 
                 <div className="im-form-group">
-                  <label>Required Skills (comma separated)</label>
-                  <input type="text" value={formData.requiredSkills} onChange={e => setFormData({...formData, requiredSkills: e.target.value})} required className="im-input" />
+                  <label>Required Skills (comma separated) *</label>
+                  <input
+                    type="text"
+                    placeholder="e.g., Java, Python, React.js, SQL"
+                    value={formData.requiredSkills}
+                    onChange={e => handleFormFieldChange('requiredSkills', e.target.value)}
+                    onBlur={() => handleFormFieldBlur('requiredSkills')}
+                    required
+                    className={`im-input ${fieldErrors.requiredSkills ? 'im-input-error' : ''}`}
+                  />
+                  {fieldErrors.requiredSkills && <span className="im-field-error">{fieldErrors.requiredSkills}</span>}
                 </div>
 
                 <div className="im-form-group">
-                  <label>Application Deadline</label>
-                  <input type="date" value={formData.deadline} onChange={e => setFormData({...formData, deadline: e.target.value})} required className="im-input" />
+                  <label>Application Deadline *</label>
+                  <input
+                    type="date"
+                    min={getTodayDateString()}
+                    value={formData.deadline}
+                    onChange={e => handleFormFieldChange('deadline', e.target.value)}
+                    onBlur={() => handleFormFieldBlur('deadline')}
+                    required
+                    className={`im-input ${fieldErrors.deadline ? 'im-input-error' : ''}`}
+                  />
+                  {fieldErrors.deadline && <span className="im-field-error">{fieldErrors.deadline}</span>}
                 </div>
 
                 <div className="im-form-group">
-                  <label>Status</label>
-                  <select value={formData.status} onChange={e => setFormData({...formData, status: e.target.value})} className="im-input">
+                  <label>Status *</label>
+                  <select
+                    value={formData.status}
+                    onChange={e => handleFormFieldChange('status', e.target.value)}
+                    onBlur={() => handleFormFieldBlur('status')}
+                    className={`im-input ${fieldErrors.status ? 'im-input-error' : ''}`}
+                  >
                     <option value="Draft">Draft</option>
                     <option value="Published">Published</option>
                     <option value="Closed">Closed</option>
                   </select>
+                  {fieldErrors.status && <span className="im-field-error">{fieldErrors.status}</span>}
                 </div>
 
                 <div className="im-form-group im-full-width">
-                  <label>Job Description</label>
-                  <textarea rows="3" value={formData.description} onChange={e => setFormData({...formData, description: e.target.value})} required className="im-input"></textarea>
+                  <label>Job Description *</label>
+                  <textarea
+                    rows="3"
+                    maxLength={10000}
+                    value={formData.description}
+                    onChange={e => handleFormFieldChange('description', e.target.value)}
+                    onBlur={() => handleFormFieldBlur('description')}
+                    required
+                    className={`im-input ${fieldErrors.description ? 'im-input-error' : ''}`}
+                  ></textarea>
+                  {fieldErrors.description && <span className="im-field-error">{fieldErrors.description}</span>}
                 </div>
 
                 <div className="im-form-group im-full-width">
-                  <label>Responsibilities</label>
-                  <textarea rows="3" value={formData.responsibilities} onChange={e => setFormData({...formData, responsibilities: e.target.value})} required className="im-input"></textarea>
+                  <label>Responsibilities *</label>
+                  <textarea
+                    rows="3"
+                    maxLength={5000}
+                    value={formData.responsibilities}
+                    onChange={e => handleFormFieldChange('responsibilities', e.target.value)}
+                    onBlur={() => handleFormFieldBlur('responsibilities')}
+                    required
+                    className={`im-input ${fieldErrors.responsibilities ? 'im-input-error' : ''}`}
+                  ></textarea>
+                  {fieldErrors.responsibilities && <span className="im-field-error">{fieldErrors.responsibilities}</span>}
                 </div>
 
                 <div className="im-form-group im-full-width">
-                  <label>Qualifications</label>
-                  <textarea rows="3" value={formData.qualifications} onChange={e => setFormData({...formData, qualifications: e.target.value})} required className="im-input"></textarea>
+                  <label>Qualifications *</label>
+                  <textarea
+                    rows="3"
+                    maxLength={5000}
+                    value={formData.qualifications}
+                    onChange={e => handleFormFieldChange('qualifications', e.target.value)}
+                    onBlur={() => handleFormFieldBlur('qualifications')}
+                    required
+                    className={`im-input ${fieldErrors.qualifications ? 'im-input-error' : ''}`}
+                  ></textarea>
+                  {fieldErrors.qualifications && <span className="im-field-error">{fieldErrors.qualifications}</span>}
                 </div>
               </form>
             </div>
             <div className="im-modal-footer">
-              <button className="im-btn-outline" onClick={() => setShowFormModal(false)}>Cancel</button>
-              <button className="im-btn-primary" onClick={handleSubmit}>Save Opportunity</button>
+              <button type="button" className="im-btn-outline" onClick={handleCloseFormModal} disabled={isSubmitting}>Cancel</button>
+              <button
+                type="button"
+                className="im-btn-primary"
+                onClick={handleSubmit}
+                disabled={isSubmitting || !isFormValid}
+              >
+                {isSubmitting ? 'Saving...' : 'Save Opportunity'}
+              </button>
             </div>
           </div>
         </div>

@@ -57,6 +57,11 @@
   background: #2563eb;
 }
 
+.emp-calendar-btn:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
 .emp-calendar-legend {
   display: flex;
   gap: 1rem;

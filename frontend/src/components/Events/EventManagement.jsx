@@ -1,12 +1,72 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { eventService } from '../../utils/eventService';
 import './EventManagement.css';
 import { API_BASE_URL } from '../../config/api';
+
+const ALLOWED_CATEGORIES = [
+  'Company Event',
+  'Meeting',
+  'Training',
+  'Workshop',
+  'Holiday',
+  'Birthday',
+  'Work Anniversary',
+  'Other'
+];
+
+const ALLOWED_AUDIENCES = [
+  'All Internal Users',
+  'All Employees',
+  'Employees',
+  'Managers',
+  'HR Admins'
+];
+
+const EMPTY_CREATE_DATA = {
+  title: '',
+  description: '',
+  category: 'Company Event',
+  eventDate: '',
+  startTime: '',
+  endTime: '',
+  location: '',
+  meetingLink: '',
+  targetAudience: 'All Internal Users',
+  suggestedTalents: '',
+  maxParticipants: '',
+  registrationDeadline: '',
+};
+
+const EMPTY_CREATE_ERRORS = {
+  title: '',
+  description: '',
+  category: '',
+  targetAudience: '',
+  eventDate: '',
+  startTime: '',
+  endTime: '',
+  location: '',
+  meetingLink: '',
+  maxParticipants: '',
+  registrationDeadline: '',
+  suggestedTalents: '',
+};
+
+const hasValidAlphabeticWord = (text) => {
+  const words = text.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  return words.some(
+    (w) =>
+      /^[A-Za-z]{2,}$/.test(w) &&
+      /[aeiouyAEIOUY]/.test(w) &&
+      !/^([bcdfghjkmnpqrstvwxyz])\1/i.test(w)
+  );
+};
 
 const EventManagement = ({ user, viewType }) => {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [successMessage, setSuccessMessage] = useState('');
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -15,20 +75,14 @@ const EventManagement = ({ user, viewType }) => {
 
   // Modal State
   const [showModal, setShowModal] = useState(false);
-  const [formData, setFormData] = useState({
-    title: '',
-    description: '',
-    category: 'Company Event',
-    eventDate: '',
-    startTime: '',
-    endTime: '',
-    location: '',
-    meetingLink: '',
-    targetAudience: 'All Internal Users',
-    suggestedTalents: '',
-    maxParticipants: '',
-    registrationDeadline: '',
-  });
+  const [formData, setFormData] = useState(EMPTY_CREATE_DATA);
+  const [createFieldErrors, setCreateFieldErrors] = useState(EMPTY_CREATE_ERRORS);
+  const [createSubmitError, setCreateSubmitError] = useState('');
+  const [isCreating, setIsCreating] = useState(false);
+  const [maxParticipantsBadInput, setMaxParticipantsBadInput] = useState(false);
+
+  const isCreatingRef = useRef(false);
+  const successTimerRef = useRef(null);
 
   const [showEditModal, setShowEditModal] = useState(false);
   const [editEventId, setEditEventId] = useState(null);
@@ -47,9 +101,277 @@ const EventManagement = ({ user, viewType }) => {
 
   const isEditor = viewType === 'HRAdmin' || viewType === 'SuperAdmin';
 
+  const getTodayDateString = () => {
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = String(today.getMonth() + 1).padStart(2, '0');
+    const day = String(today.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+
+  const todayDateStr = getTodayDateString();
+
   useEffect(() => {
     fetchEvents();
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+    };
   }, []);
+
+  const showSuccess = (message) => {
+    if (successTimerRef.current) {
+      clearTimeout(successTimerRef.current);
+    }
+    setSuccessMessage(message);
+    successTimerRef.current = setTimeout(() => {
+      setSuccessMessage('');
+    }, 5000);
+  };
+
+  const isValidDateInput = (value) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const [year, month, day] = value.split('-').map(Number);
+    const parsed = new Date(year, month - 1, day);
+    return (
+      parsed.getFullYear() === year &&
+      parsed.getMonth() === month - 1 &&
+      parsed.getDate() === day
+    );
+  };
+
+  const validateCreateField = (name, value, currentData = formData, todayStr = getTodayDateString()) => {
+    if (name === 'title') {
+      const raw = typeof value === 'string' ? value : '';
+      if (raw.trim().length === 0) {
+        return raw.length > 0
+          ? 'Event Title cannot be empty or contain only spaces'
+          : 'Event Title is required';
+      }
+      const normalized = raw.trim().replace(/\s+/g, ' ');
+      if (!/^[A-Za-z0-9 ,.:;'"()&/!?-]+$/.test(normalized)) {
+        return 'Event Title can only contain letters, numbers, spaces, and standard punctuation';
+      }
+      if (!/[A-Za-z]/.test(normalized)) {
+        return /^\d+$/.test(normalized)
+          ? 'Event Title cannot contain numbers only; it must include at least one letter'
+          : 'Event Title must contain at least one alphabetic character';
+      }
+      if (!/^[A-Za-z0-9]/.test(normalized) || /[-,:;&/]$/.test(normalized)) {
+        return 'Event Title must start with a letter or number and cannot end with trailing punctuation';
+      }
+      if (/([.,:;'"()&/!?-])\1+/.test(normalized) || /-\s*-/.test(normalized)) {
+        return 'Event Title cannot contain repeated or consecutive punctuation';
+      }
+      if (/([A-Za-z])\1{2,}/i.test(normalized)) {
+        return 'Event Title must contain meaningful text without repeated random characters';
+      }
+      if (!hasValidAlphabeticWord(normalized)) {
+        return 'Event Title must contain at least one valid word with alphabetic characters';
+      }
+      if (normalized.length < 3) {
+        return 'Event Title must be at least 3 characters';
+      }
+      if (normalized.length > 100) {
+        return 'Event Title cannot exceed 100 characters';
+      }
+      const isDuplicate = events.some(
+        (evt) =>
+          evt.status !== 'Cancelled' &&
+          evt.status !== 'Completed' &&
+          (evt.title || '').trim().toLowerCase() === normalized.toLowerCase()
+      );
+      if (isDuplicate) {
+        return 'An active or upcoming event with this title already exists';
+      }
+      return '';
+    }
+
+    if (name === 'description') {
+      const raw = typeof value === 'string' ? value : '';
+      if (raw.trim().length === 0) {
+        return raw.length > 0
+          ? 'Description cannot be empty or contain only spaces'
+          : 'Description is required';
+      }
+      const normalized = raw
+        .trim()
+        .replace(/[^\S\r\n]{2,}/g, ' ')
+        .replace(/\n{3,}/g, '\n\n');
+      if (!/[A-Za-z]/.test(normalized)) {
+        if (/^-?\d+(\.\d+)?$/.test(normalized)) {
+          return 'Description cannot contain numbers only; it must include meaningful text';
+        }
+        if (!/[A-Za-z0-9]/.test(normalized)) {
+          return 'Description cannot contain special characters alone; it must include meaningful text';
+        }
+        return 'Description must contain at least one alphabetic character';
+      }
+      if (!hasValidAlphabeticWord(normalized)) {
+        return 'Description must contain at least one valid word';
+      }
+      if (normalized.length > 1000) {
+        return 'Description cannot exceed 1000 characters';
+      }
+      return '';
+    }
+
+    if (name === 'category') {
+      if (!value || !ALLOWED_CATEGORIES.includes(value)) {
+        return 'Please select a valid category';
+      }
+      return '';
+    }
+
+    if (name === 'targetAudience') {
+      if (!value || !ALLOWED_AUDIENCES.includes(value)) {
+        return 'Please select a valid target audience';
+      }
+      return '';
+    }
+
+    if (name === 'eventDate') {
+      if (!value) return 'Event Date is required';
+      if (!isValidDateInput(value)) return 'Please select a valid Event Date';
+      if (value < todayStr) return 'Event Date cannot be in the past';
+      return '';
+    }
+
+    if (name === 'startTime') {
+      if (!value) return '';
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+        return 'Invalid Start Time';
+      }
+      return '';
+    }
+
+    if (name === 'endTime') {
+      if (!value) return '';
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+        return 'Invalid End Time';
+      }
+      if (currentData.startTime && value <= currentData.startTime) {
+        return 'End Time must be later than Start Time';
+      }
+      return '';
+    }
+
+    if (name === 'location') {
+      const raw = typeof value === 'string' ? value : '';
+      if (raw === '') return '';
+      if (raw.trim().length === 0) {
+        return 'Location cannot contain only spaces';
+      }
+      const normalized = raw.trim().replace(/\s+/g, ' ');
+      if (!/[A-Za-z0-9]/.test(normalized)) {
+        return 'Location cannot contain special characters alone';
+      }
+      if (normalized.length > 150) {
+        return 'Location cannot exceed 150 characters';
+      }
+      return '';
+    }
+
+    if (name === 'meetingLink') {
+      const raw = typeof value === 'string' ? value : '';
+      if (raw === '') return '';
+      if (raw.trim().length === 0) {
+        return 'Meeting Link cannot contain only spaces';
+      }
+      const trimmed = raw.trim();
+      if (/\s/.test(trimmed)) {
+        return 'Meeting Link cannot contain spaces';
+      }
+      try {
+        const parsed = new URL(trimmed);
+        const hasValidHost =
+          Boolean(parsed.hostname) &&
+          (parsed.hostname.includes('.') || parsed.hostname === 'localhost');
+        if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !hasValidHost) {
+          return 'Meeting Link must be a valid HTTP or HTTPS URL';
+        }
+        return '';
+      } catch {
+        return 'Meeting Link must be a valid HTTP or HTTPS URL';
+      }
+    }
+
+    if (name === 'maxParticipants') {
+      if (maxParticipantsBadInput) {
+        return 'Maximum Participants must be a positive whole number';
+      }
+      const raw = value === undefined || value === null ? '' : String(value);
+      if (raw === '') return '';
+      const trimmed = raw.trim();
+      if (!trimmed) {
+        return 'Maximum Participants cannot contain only spaces';
+      }
+      if (!/^[1-9]\d*$/.test(trimmed)) {
+        return 'Maximum Participants must be a positive whole number (no zero, negatives, decimals, or special characters)';
+      }
+      return '';
+    }
+
+    if (name === 'registrationDeadline') {
+      if (!value) return '';
+      if (!isValidDateInput(value)) return 'Please select a valid Registration Deadline';
+      if (value < todayStr) return 'Registration Deadline cannot be in the past';
+      if (currentData.eventDate && isValidDateInput(currentData.eventDate) && value > currentData.eventDate) {
+        return 'Registration Deadline cannot be later than the Event Date';
+      }
+      return '';
+    }
+
+    if (name === 'suggestedTalents') {
+      const raw = typeof value === 'string' ? value : '';
+      if (raw === '') return '';
+      if (raw.trim().length === 0) {
+        return 'Suggested Talents cannot contain only spaces';
+      }
+      const items = raw.split(',');
+      const seen = new Set();
+      for (const item of items) {
+        const cleaned = item.trim().replace(/\s+/g, ' ');
+        if (!cleaned) {
+          return 'Suggested Talents cannot contain empty entries (remove extra commas)';
+        }
+        if (!/^[A-Za-z0-9 .+#/-]+$/.test(cleaned)) {
+          return `Invalid talent "${cleaned}": unsupported symbols are not allowed`;
+        }
+        if (!/[A-Za-z]/.test(cleaned) || !hasValidAlphabeticWord(cleaned)) {
+          return `Invalid talent "${cleaned}": must be a meaningful talent name`;
+        }
+        const key = cleaned.toLowerCase();
+        if (seen.has(key)) {
+          return `Duplicate talent "${cleaned}" is not allowed`;
+        }
+        seen.add(key);
+      }
+      return '';
+    }
+
+    return '';
+  };
+
+  const validateAllCreateFields = (dataToValidate, todayStr = getTodayDateString()) => ({
+    title: validateCreateField('title', dataToValidate.title, dataToValidate, todayStr),
+    description: validateCreateField('description', dataToValidate.description, dataToValidate, todayStr),
+    category: validateCreateField('category', dataToValidate.category, dataToValidate, todayStr),
+    targetAudience: validateCreateField('targetAudience', dataToValidate.targetAudience, dataToValidate, todayStr),
+    eventDate: validateCreateField('eventDate', dataToValidate.eventDate, dataToValidate, todayStr),
+    startTime: validateCreateField('startTime', dataToValidate.startTime, dataToValidate, todayStr),
+    endTime: validateCreateField('endTime', dataToValidate.endTime, dataToValidate, todayStr),
+    location: validateCreateField('location', dataToValidate.location, dataToValidate, todayStr),
+    meetingLink: validateCreateField('meetingLink', dataToValidate.meetingLink, dataToValidate, todayStr),
+    maxParticipants: validateCreateField('maxParticipants', dataToValidate.maxParticipants, dataToValidate, todayStr),
+    registrationDeadline: validateCreateField('registrationDeadline', dataToValidate.registrationDeadline, dataToValidate, todayStr),
+    suggestedTalents: validateCreateField('suggestedTalents', dataToValidate.suggestedTalents, dataToValidate, todayStr),
+  });
+
+  const isCreateFormValid =
+    !maxParticipantsBadInput &&
+    !Object.values(validateAllCreateFields(formData)).some(Boolean);
 
   const fetchEvents = async () => {
     setLoading(true);
@@ -68,8 +390,93 @@ const EventManagement = ({ user, viewType }) => {
   };
 
   const handleInputChange = (e) => {
+    const { name } = e.target;
+    let { value } = e.target;
+
+    if (name === 'title') {
+      value = value.replace(/\s{2,}/g, ' ');
+    }
+
+    if (name === 'maxParticipants') {
+      const badInput = Boolean(e.target.validity?.badInput);
+      setMaxParticipantsBadInput(badInput);
+      const nextFormData = { ...formData, maxParticipants: value };
+      setFormData(nextFormData);
+      if (createSubmitError) setCreateSubmitError('');
+      setCreateFieldErrors((prev) => ({
+        ...prev,
+        maxParticipants: badInput
+          ? 'Maximum Participants must be a positive whole number'
+          : validateCreateField('maxParticipants', value, nextFormData)
+      }));
+      return;
+    }
+
+    const nextFormData = { ...formData, [name]: value };
+    setFormData(nextFormData);
+    if (createSubmitError) setCreateSubmitError('');
+
+    const currentToday = getTodayDateString();
+    if (name in EMPTY_CREATE_ERRORS) {
+      const liveErr = validateCreateField(name, value, nextFormData, currentToday);
+      setCreateFieldErrors((prev) => {
+        const updated = { ...prev, [name]: liveErr };
+        if (name === 'eventDate' && (nextFormData.registrationDeadline !== '' || prev.registrationDeadline)) {
+          updated.registrationDeadline = validateCreateField(
+            'registrationDeadline',
+            nextFormData.registrationDeadline,
+            nextFormData,
+            currentToday
+          );
+        }
+        if ((name === 'startTime' || name === 'endTime') && (nextFormData.endTime !== '' || prev.endTime)) {
+          updated.endTime = validateCreateField('endTime', nextFormData.endTime, nextFormData, currentToday);
+        }
+        return updated;
+      });
+    }
+  };
+
+  const handleCreateFieldBlur = (e) => {
     const { name, value } = e.target;
-    setFormData({ ...formData, [name]: value });
+    let nextValue = value;
+
+    if ((name === 'title' || name === 'location' || name === 'suggestedTalents') && typeof value === 'string' && value.trim().length > 0) {
+      nextValue = value.trim().replace(/\s+/g, ' ');
+    } else if (name === 'description' && typeof value === 'string' && value.trim().length > 0) {
+      nextValue = value
+        .trim()
+        .replace(/[^\S\r\n]{2,}/g, ' ')
+        .replace(/\n{3,}/g, '\n\n');
+    } else if (name === 'meetingLink' && typeof value === 'string' && value.trim().length > 0) {
+      nextValue = value.trim();
+    }
+
+    const nextFormData = nextValue !== value ? { ...formData, [name]: nextValue } : formData;
+    if (nextValue !== value) {
+      setFormData(nextFormData);
+    }
+
+    if (name in EMPTY_CREATE_ERRORS) {
+      const blurErr = validateCreateField(name, nextValue, nextFormData, getTodayDateString());
+      setCreateFieldErrors((prev) => ({ ...prev, [name]: blurErr }));
+    }
+  };
+
+  const openCreateModal = () => {
+    setFormData(EMPTY_CREATE_DATA);
+    setCreateFieldErrors(EMPTY_CREATE_ERRORS);
+    setCreateSubmitError('');
+    setMaxParticipantsBadInput(false);
+    setSuccessMessage('');
+    setShowModal(true);
+  };
+
+  const closeCreateModal = () => {
+    setShowModal(false);
+    setCreateFieldErrors(EMPTY_CREATE_ERRORS);
+    setCreateSubmitError('');
+    setMaxParticipantsBadInput(false);
   };
 
   const handleEditInputChange = (e) => {
@@ -114,26 +521,83 @@ const EventManagement = ({ user, viewType }) => {
 
   const handleCreateEvent = async (e) => {
     e.preventDefault();
+    if (isCreatingRef.current) return;
+
+    const preparedData = {
+      ...formData,
+      title:
+        formData.title.trim().length > 0
+          ? formData.title.trim().replace(/\s+/g, ' ')
+          : formData.title,
+      description:
+        formData.description.trim().length > 0
+          ? formData.description
+              .trim()
+              .replace(/[^\S\r\n]{2,}/g, ' ')
+              .replace(/\n{3,}/g, '\n\n')
+          : formData.description,
+      location:
+        formData.location.trim().length > 0
+          ? formData.location.trim().replace(/\s+/g, ' ')
+          : formData.location,
+      meetingLink:
+        formData.meetingLink.trim().length > 0
+          ? formData.meetingLink.trim()
+          : formData.meetingLink,
+      suggestedTalents:
+        formData.suggestedTalents.trim().length > 0
+          ? formData.suggestedTalents.trim()
+          : formData.suggestedTalents,
+      maxParticipants:
+        String(formData.maxParticipants || '').trim().length > 0
+          ? String(formData.maxParticipants).trim()
+          : formData.maxParticipants,
+    };
+
+    setFormData(preparedData);
+    setCreateSubmitError('');
+
+    const todayStr = getTodayDateString();
+    const errors = validateAllCreateFields(preparedData, todayStr);
+    setCreateFieldErrors(errors);
+
+    if (maxParticipantsBadInput || Object.values(errors).some(Boolean)) {
+      return;
+    }
+
+    isCreatingRef.current = true;
+    setIsCreating(true);
+
     try {
-      const payload = { ...formData };
+      const payload = { ...preparedData };
       if (payload.suggestedTalents) {
-        payload.suggestedTalents = payload.suggestedTalents.split(',').map(s => s.trim()).filter(Boolean);
+        payload.suggestedTalents = payload.suggestedTalents
+          .split(',')
+          .map(s => s.trim().replace(/\s+/g, ' '))
+          .filter(Boolean);
       } else {
         payload.suggestedTalents = [];
       }
       const res = await eventService.createEvent(payload);
       if (res.success) {
         await eventService.publishEvent(res.data._id);
-        setShowModal(false);
-        setFormData({
-          title: '', description: '', category: 'Company Event', eventDate: '',
-          startTime: '', endTime: '', location: '', meetingLink: '',
-          targetAudience: 'All Internal Users', suggestedTalents: '', maxParticipants: '', registrationDeadline: ''
-        });
+        closeCreateModal();
+        setFormData(EMPTY_CREATE_DATA);
+        showSuccess(res.message || 'Event created and published successfully');
         fetchEvents();
+      } else if (res.errors && typeof res.errors === 'object') {
+        setCreateFieldErrors((prev) => ({ ...prev, ...res.errors }));
+        if (Object.keys(res.errors).length === 0) {
+          setCreateSubmitError(res.message || res.error || 'Error creating event');
+        }
+      } else {
+        setCreateSubmitError(res.message || res.error || 'Error creating event');
       }
     } catch (err) {
-      alert('Error creating event');
+      setCreateSubmitError(err.message || 'Error creating event');
+    } finally {
+      isCreatingRef.current = false;
+      setIsCreating(false);
     }
   };
 
@@ -217,14 +681,20 @@ const EventManagement = ({ user, viewType }) => {
 
   const handlePostponeSubmit = async (e) => {
     e.preventDefault();
+    if (postponeData.newDate && postponeData.newDate < todayDateStr) {
+      alert('New Date cannot be in the past.');
+      return;
+    }
     try {
       const res = await eventService.postponeEvent(postponeEventId, postponeData);
       if (res.success) {
         setShowPostponeModal(false);
         fetchEvents();
+      } else {
+        alert(res.message || res.error || 'Error postponing event');
       }
     } catch (err) {
-      alert('Error postponing event');
+      alert(err.message || 'Error postponing event');
     }
   };
   
@@ -329,11 +799,13 @@ const EventManagement = ({ user, viewType }) => {
       <div className="evt-header">
         <h2>{isEditor ? 'Manage Events' : 'Events'}</h2>
         {isEditor && (
-          <button className="evt-btn-primary" onClick={() => setShowModal(true)}>
+          <button className="evt-btn-primary" onClick={openCreateModal}>
             Create Event
           </button>
         )}
       </div>
+
+      {successMessage && <div className="evt-alert-success">{successMessage}</div>}
 
       <div className="evt-filters">
         <input 
@@ -459,24 +931,49 @@ const EventManagement = ({ user, viewType }) => {
           <div className="evt-modal">
             <div className="evt-modal-header">
               <h3>Create Event</h3>
-              <button className="evt-close-btn" onClick={() => setShowModal(false)}>&times;</button>
+              <button type="button" className="evt-close-btn" onClick={closeCreateModal}>&times;</button>
             </div>
             <div className="evt-modal-body">
-              <form id="createEventForm" onSubmit={handleCreateEvent}>
+              <form id="createEventForm" onSubmit={handleCreateEvent} noValidate>
+                {createSubmitError && (
+                  <div className="evt-alert-danger">{createSubmitError}</div>
+                )}
                 <div className="evt-form-group">
                   <label>Event Title *</label>
-                  <input type="text" name="title" value={formData.title} onChange={handleInputChange} required />
+                  <input
+                    type="text"
+                    name="title"
+                    value={formData.title}
+                    onChange={handleInputChange}
+                    onBlur={handleCreateFieldBlur}
+                    aria-invalid={Boolean(createFieldErrors.title)}
+                  />
+                  {createFieldErrors.title && <span className="evt-field-error">{createFieldErrors.title}</span>}
                 </div>
                 
                 <div className="evt-form-group">
                   <label>Description *</label>
-                  <textarea name="description" value={formData.description} onChange={handleInputChange} rows="3" required></textarea>
+                  <textarea
+                    name="description"
+                    value={formData.description}
+                    onChange={handleInputChange}
+                    onBlur={handleCreateFieldBlur}
+                    rows="3"
+                    aria-invalid={Boolean(createFieldErrors.description)}
+                  ></textarea>
+                  {createFieldErrors.description && <span className="evt-field-error">{createFieldErrors.description}</span>}
                 </div>
                 
                 <div className="evt-form-row">
                   <div className="evt-form-group">
                     <label>Category *</label>
-                    <select name="category" value={formData.category} onChange={handleInputChange} required>
+                    <select
+                      name="category"
+                      value={formData.category}
+                      onChange={handleInputChange}
+                      onBlur={handleCreateFieldBlur}
+                      aria-invalid={Boolean(createFieldErrors.category)}
+                    >
                       <option value="Company Event">Company Event</option>
                       <option value="Meeting">Meeting</option>
                       <option value="Training">Training</option>
@@ -486,67 +983,154 @@ const EventManagement = ({ user, viewType }) => {
                       <option value="Work Anniversary">Work Anniversary</option>
                       <option value="Other">Other</option>
                     </select>
+                    {createFieldErrors.category && <span className="evt-field-error">{createFieldErrors.category}</span>}
                   </div>
                   <div className="evt-form-group">
                     <label>Target Audience *</label>
-                    <select name="targetAudience" value={formData.targetAudience} onChange={handleInputChange} required>
+                    <select
+                      name="targetAudience"
+                      value={formData.targetAudience}
+                      onChange={handleInputChange}
+                      onBlur={handleCreateFieldBlur}
+                      aria-invalid={Boolean(createFieldErrors.targetAudience)}
+                    >
                       <option value="All Internal Users">All Internal Users</option>
                       <option value="All Employees">All Employees</option>
                       <option value="Employees">Employees Only</option>
                       <option value="Managers">Managers Only</option>
                       <option value="HR Admins">HR Admins Only</option>
                     </select>
+                    {createFieldErrors.targetAudience && <span className="evt-field-error">{createFieldErrors.targetAudience}</span>}
                   </div>
                 </div>
 
                 <div className="evt-form-row">
                   <div className="evt-form-group">
                     <label>Event Date *</label>
-                    <input type="date" name="eventDate" value={formData.eventDate} onChange={handleInputChange} required />
+                    <input 
+                      type="date" 
+                      name="eventDate" 
+                      value={formData.eventDate} 
+                      onChange={handleInputChange} 
+                      onBlur={handleCreateFieldBlur}
+                      min={todayDateStr}
+                      aria-invalid={Boolean(createFieldErrors.eventDate)}
+                    />
+                    {createFieldErrors.eventDate && <span className="evt-field-error">{createFieldErrors.eventDate}</span>}
                   </div>
                   <div className="evt-form-group">
                     <label>Start Time (Optional)</label>
-                    <input type="time" name="startTime" value={formData.startTime} onChange={handleInputChange} />
+                    <input
+                      type="time"
+                      name="startTime"
+                      value={formData.startTime}
+                      onChange={handleInputChange}
+                      onBlur={handleCreateFieldBlur}
+                      aria-invalid={Boolean(createFieldErrors.startTime)}
+                    />
+                    {createFieldErrors.startTime && <span className="evt-field-error">{createFieldErrors.startTime}</span>}
                   </div>
                   <div className="evt-form-group">
                     <label>End Time (Optional)</label>
-                    <input type="time" name="endTime" value={formData.endTime} onChange={handleInputChange} />
+                    <input
+                      type="time"
+                      name="endTime"
+                      value={formData.endTime}
+                      onChange={handleInputChange}
+                      onBlur={handleCreateFieldBlur}
+                      aria-invalid={Boolean(createFieldErrors.endTime)}
+                    />
+                    {createFieldErrors.endTime && <span className="evt-field-error">{createFieldErrors.endTime}</span>}
                   </div>
                 </div>
                 
                 <div className="evt-form-row">
                   <div className="evt-form-group">
                     <label>Location (Optional)</label>
-                    <input type="text" name="location" value={formData.location} onChange={handleInputChange} placeholder="e.g. Main Auditorium" />
+                    <input
+                      type="text"
+                      name="location"
+                      value={formData.location}
+                      onChange={handleInputChange}
+                      onBlur={handleCreateFieldBlur}
+                      placeholder="e.g. Main Auditorium"
+                      aria-invalid={Boolean(createFieldErrors.location)}
+                    />
+                    {createFieldErrors.location && <span className="evt-field-error">{createFieldErrors.location}</span>}
                   </div>
                   <div className="evt-form-group">
                     <label>Meeting Link (Optional)</label>
-                    <input type="url" name="meetingLink" value={formData.meetingLink} onChange={handleInputChange} placeholder="https://zoom.us/..." />
+                    <input
+                      type="url"
+                      name="meetingLink"
+                      value={formData.meetingLink}
+                      onChange={handleInputChange}
+                      onBlur={handleCreateFieldBlur}
+                      placeholder="https://zoom.us/..."
+                      aria-invalid={Boolean(createFieldErrors.meetingLink)}
+                    />
+                    {createFieldErrors.meetingLink && <span className="evt-field-error">{createFieldErrors.meetingLink}</span>}
                   </div>
                 </div>
 
                 <div className="evt-form-row">
                   <div className="evt-form-group">
                     <label>Maximum Participants (Optional)</label>
-                    <input type="number" name="maxParticipants" value={formData.maxParticipants || ''} onChange={handleInputChange} min="1" />
+                    <input
+                      type="number"
+                      name="maxParticipants"
+                      value={formData.maxParticipants || ''}
+                      onChange={handleInputChange}
+                      onBlur={handleCreateFieldBlur}
+                      min="1"
+                      step="1"
+                      aria-invalid={Boolean(createFieldErrors.maxParticipants)}
+                    />
+                    {createFieldErrors.maxParticipants && <span className="evt-field-error">{createFieldErrors.maxParticipants}</span>}
                   </div>
                   <div className="evt-form-group">
                     <label>Registration Deadline (Optional)</label>
-                    <input type="date" name="registrationDeadline" value={formData.registrationDeadline || ''} onChange={handleInputChange} />
+                    <input 
+                      type="date" 
+                      name="registrationDeadline" 
+                      value={formData.registrationDeadline || ''} 
+                      onChange={handleInputChange} 
+                      onBlur={handleCreateFieldBlur}
+                      min={todayDateStr}
+                      {...(formData.eventDate ? { max: formData.eventDate } : {})}
+                      aria-invalid={Boolean(createFieldErrors.registrationDeadline)}
+                    />
+                    {createFieldErrors.registrationDeadline && <span className="evt-field-error">{createFieldErrors.registrationDeadline}</span>}
                   </div>
                 </div>
 
                 <div className="evt-form-row">
                   <div className="evt-form-group" style={{ width: '100%' }}>
                     <label>Suggested Talents (Comma separated)</label>
-                    <input type="text" name="suggestedTalents" value={formData.suggestedTalents} onChange={handleInputChange} placeholder="e.g. Singing, Guitar, React" />
+                    <input
+                      type="text"
+                      name="suggestedTalents"
+                      value={formData.suggestedTalents}
+                      onChange={handleInputChange}
+                      onBlur={handleCreateFieldBlur}
+                      placeholder="e.g. Singing, Guitar, React"
+                      aria-invalid={Boolean(createFieldErrors.suggestedTalents)}
+                    />
+                    {createFieldErrors.suggestedTalents && <span className="evt-field-error">{createFieldErrors.suggestedTalents}</span>}
                   </div>
                 </div>
               </form>
             </div>
             <div className="evt-modal-footer">
-              <button type="button" className="evt-btn-secondary" onClick={() => setShowModal(false)}>Cancel</button>
-              <button type="submit" form="createEventForm" className="evt-btn-primary">Create & Publish Event</button>
+              <button type="button" className="evt-btn-secondary" onClick={closeCreateModal}>Cancel</button>
+              <button
+                type="submit"
+                form="createEventForm"
+                className="evt-btn-primary"
+                disabled={isCreating || !isCreateFormValid}
+              >
+                {isCreating ? 'Creating...' : 'Create & Publish Event'}
+              </button>
             </div>
           </div>
         </div>
@@ -676,6 +1260,7 @@ const EventManagement = ({ user, viewType }) => {
                     type="date" 
                     value={postponeData.newDate} 
                     onChange={(e) => setPostponeData({...postponeData, newDate: e.target.value})} 
+                    min={todayDateStr}
                     required 
                   />
                 </div>

@@ -20,7 +20,9 @@ export const documentService = {
     });
     if (!response.ok) {
       const err = await response.json();
-      throw new Error(err.message || 'Failed to upload document');
+      const error = new Error(err.message || 'Failed to upload document');
+      error.errors = err.errors;
+      throw error;
     }
     return response.json();
   },

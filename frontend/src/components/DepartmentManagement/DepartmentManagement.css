@@ -213,6 +213,15 @@
   border: 1px solid #fecaca;
 }
 
+.hrdept-alert-success {
+  background-color: #f0fdf4;
+  color: #16a34a;
+  padding: 1rem;
+  border-radius: 6px;
+  margin-bottom: 1.5rem;
+  border: 1px solid #bbf7d0;
+}
+
 /* Modal Styles */
 .hrdept-modal-overlay {
   position: fixed;
@@ -310,6 +319,13 @@
 
 .hrdept-form-group textarea {
   resize: vertical;
+}
+
+.hrdept-field-error {
+  display: block;
+  color: #dc2626;
+  font-size: 0.75rem;
+  margin-top: 0.25rem;
 }
 
 .hrdept-modal-footer {

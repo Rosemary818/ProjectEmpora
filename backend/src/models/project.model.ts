@@ -2,11 +2,11 @@ import mongoose, { Document, Schema } from 'mongoose';
 
 export interface IProject extends Document {
   name: string;
-  description: string;
+  description?: string;
   startDate: Date;
   endDate: Date;
   status: 'Upcoming' | 'Active' | 'Completed' | 'On Hold';
-  managerId: mongoose.Types.ObjectId;
+  managerId?: mongoose.Types.ObjectId;
   teamMembers: mongoose.Types.ObjectId[];
   createdBy: mongoose.Types.ObjectId;
   departmentId?: mongoose.Types.ObjectId;
@@ -25,7 +25,6 @@ const projectSchema = new Schema<IProject>(
     },
     description: {
       type: String,
-      required: true,
       trim: true,
     },
     startDate: {
@@ -44,7 +43,6 @@ const projectSchema = new Schema<IProject>(
     managerId: {
       type: Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
     },
     teamMembers: [
       {

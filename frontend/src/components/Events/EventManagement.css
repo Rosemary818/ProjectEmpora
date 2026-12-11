@@ -205,6 +205,11 @@
   background-color: #2c666c;
 }
 
+.evt-btn-primary:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
 .evt-btn-primary.outline {
   background-color: transparent;
   color: #388087;
@@ -331,4 +336,30 @@
   display: flex;
   justify-content: flex-end;
   gap: 1rem;
+}
+
+.evt-alert-danger {
+  background-color: #fef2f2;
+  color: #dc2626;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  margin-bottom: 1rem;
+  border: 1px solid #fecaca;
+  font-size: 0.875rem;
+}
+
+.evt-alert-success {
+  background-color: #f0fdf4;
+  color: #16a34a;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  border: 1px solid #bbf7d0;
+  font-size: 0.875rem;
+}
+
+.evt-field-error {
+  display: block;
+  color: #dc2626;
+  font-size: 0.75rem;
+  margin-top: 0.15rem;
 }

@@ -1,20 +1,33 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './DepartmentManagement.css';
 import { API_BASE_URL } from '../../config/api';
+
+const EMPTY_FIELD_ERRORS = {
+  departmentName: '',
+  departmentCode: '',
+  description: '',
+  managerId: ''
+};
 
 const DepartmentManagement = () => {
   const [departments, setDepartments] = useState([]);
   const [managers, setManagers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editMode, setEditMode] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState(EMPTY_FIELD_ERRORS);
+  const [submitError, setSubmitError] = useState('');
 
   const [selectedDept, setSelectedDept] = useState(null);
   const [deptDetails, setDeptDetails] = useState(null);
+
+  const isSubmittingRef = useRef(false);
+  const successTimerRef = useRef(null);
 
   const [formData, setFormData] = useState({
     departmentName: '',
@@ -26,45 +39,237 @@ const DepartmentManagement = () => {
 
   useEffect(() => {
     fetchData();
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+    };
   }, []);
 
-  const fetchData = async () => {
+  const showSuccess = (message) => {
+    if (successTimerRef.current) {
+      clearTimeout(successTimerRef.current);
+    }
+    setSuccessMessage(message);
+    successTimerRef.current = setTimeout(() => {
+      setSuccessMessage('');
+    }, 5000);
+  };
+
+  const fetchData = async (showLoader = true) => {
     try {
-      setLoading(true);
+      if (showLoader) setLoading(true);
       const headers = { Authorization: `Bearer ${localStorage.getItem('accessToken')}` };
-      
+
       const [deptRes, usersRes] = await Promise.all([
         fetch(`${API_BASE_URL}/api/departments`, { headers }),
         fetch(`${API_BASE_URL}/api/admin/employees`, { headers })
       ]);
-      
+
       const deptData = await deptRes.json();
       const usersData = await usersRes.json();
-      
+
       if (deptRes.ok) {
         setDepartments(deptData.data);
+        setError('');
       } else {
         setError(deptData.message || 'Failed to fetch departments');
       }
-      
+
       if (usersRes.ok) {
         const allManagers = usersData.data.filter(u => u.role === 'Manager' && u.status === 'Active');
         setManagers(allManagers);
       }
-      
+
     } catch (err) {
       setError('Network error');
     } finally {
-      setLoading(false);
+      if (showLoader) setLoading(false);
     }
   };
 
+  const validateField = (name, value) => {
+    if (name === 'departmentName') {
+      const raw = typeof value === 'string' ? value : '';
+      const trimmed = raw.trim();
+
+      if (!trimmed) {
+        return raw.length > 0
+          ? 'Department name cannot be empty or contain only spaces'
+          : 'Department name is required';
+      }
+      if (/\s{2,}/.test(trimmed)) {
+        return 'Department name cannot contain multiple consecutive spaces';
+      }
+      if (!/^[A-Za-z0-9 &-]+$/.test(trimmed)) {
+        return 'Department name can only contain letters, numbers, spaces, hyphens, and ampersands';
+      }
+      if (!/[A-Za-z]/.test(trimmed)) {
+        return /^\d+$/.test(trimmed)
+          ? 'Department name cannot contain numbers only; it must include at least one letter'
+          : 'Department name must contain at least one alphabetic character';
+      }
+      if (/^[-&]|[-&]$/.test(trimmed) || /[-&]\s*[-&]/.test(trimmed)) {
+        return 'Hyphens and ampersands must be placed appropriately within the department name';
+      }
+      if (trimmed.length < 2) {
+        return 'Department name must be at least 2 characters';
+      }
+      if (trimmed.length > 50) {
+        return 'Department name cannot exceed 50 characters';
+      }
+
+      const isDuplicate = departments.some(
+        (d) =>
+          (!editMode || d._id !== selectedDept?._id) &&
+          (d.departmentName || '').trim().toLowerCase() === trimmed.toLowerCase()
+      );
+      if (isDuplicate) {
+        return 'Department name already exists';
+      }
+      return '';
+    }
+
+    if (name === 'departmentCode') {
+      const raw = typeof value === 'string' ? value : '';
+      if (raw === '') {
+        return '';
+      }
+      if (editMode && selectedDept && raw === (selectedDept.departmentCode || '')) {
+        return '';
+      }
+      if (!/^[A-Z0-9-]+$/.test(raw)) {
+        if (/\s/.test(raw)) {
+          return 'Department code cannot contain spaces';
+        }
+        if (/[a-z]/.test(raw)) {
+          return 'Department code must use uppercase letters, numbers, and hyphens only';
+        }
+        return 'Department code can only contain uppercase letters, numbers, and hyphens';
+      }
+      if (raw.length < 2) {
+        return 'Department code must be at least 2 characters';
+      }
+      if (raw.length > 15) {
+        return 'Department code cannot exceed 15 characters';
+      }
+
+      const isDuplicate = departments.some(
+        (d) =>
+          (!editMode || d._id !== selectedDept?._id) &&
+          (d.departmentCode || '').toUpperCase() === raw.toUpperCase()
+      );
+      if (isDuplicate) {
+        return 'Department code already exists';
+      }
+      return '';
+    }
+
+    if (name === 'description') {
+      const raw = typeof value === 'string' ? value : '';
+      if (raw === '') {
+        return '';
+      }
+      if (raw.trim().length === 0) {
+        return 'Description cannot contain only spaces';
+      }
+      const normalized = raw.trim().replace(/\s+/g, ' ');
+      if (!/[A-Za-z]/.test(normalized)) {
+        if (/^-\d+(\.\d+)?$/.test(normalized)) {
+          return 'Description cannot be a negative number and must contain at least one alphabetic character';
+        }
+        if (/^\d+(\.\d+)?$/.test(normalized)) {
+          return 'Description cannot contain numbers only and must contain at least one alphabetic character';
+        }
+        if (!/[A-Za-z0-9]/.test(normalized)) {
+          return 'Description cannot contain special characters alone and must contain at least one alphabetic character';
+        }
+        return 'Description must contain at least one alphabetic character';
+      }
+      if (normalized.length > 250) {
+        return 'Description cannot exceed 250 characters';
+      }
+      return '';
+    }
+
+    if (name === 'managerId') {
+      if (!value) {
+        return '';
+      }
+      if (editMode && selectedDept?.managerId?._id === value) {
+        return '';
+      }
+      const isValidManager = managers.some(
+        (m) => m._id === value && m.role === 'Manager' && m.status === 'Active'
+      );
+      if (!isValidManager) {
+        return 'Please select a valid active Manager account';
+      }
+      return '';
+    }
+
+    return '';
+  };
+
+  const validateAllFields = (dataToValidate) => {
+    return {
+      departmentName: validateField('departmentName', dataToValidate.departmentName),
+      departmentCode: validateField('departmentCode', dataToValidate.departmentCode),
+      description: validateField('description', dataToValidate.description),
+      managerId: validateField('managerId', dataToValidate.managerId)
+    };
+  };
+
+  const isFormValid = !Object.values(validateAllFields(formData)).some(Boolean);
+
   const handleInputChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+    const { name } = e.target;
+    let { value } = e.target;
+
+    if (name === 'departmentName') {
+      value = value.replace(/\s{2,}/g, ' ');
+    }
+
+    setFormData((prev) => ({ ...prev, [name]: value }));
+    if (submitError) setSubmitError('');
+
+    if (name in EMPTY_FIELD_ERRORS) {
+      const liveError = validateField(name, value);
+      setFieldErrors((prev) => ({ ...prev, [name]: liveError }));
+    }
+  };
+
+  const handleFieldBlur = (e) => {
+    const { name, value } = e.target;
+    let nextValue = value;
+
+    if (name === 'departmentName' && value.trim().length > 0) {
+      nextValue = value.trim().replace(/\s{2,}/g, ' ');
+      if (nextValue !== value) {
+        setFormData((prev) => ({ ...prev, departmentName: nextValue }));
+      }
+    } else if (name === 'description' && value.trim().length > 0) {
+      nextValue = value.trim().replace(/\s+/g, ' ');
+      if (nextValue !== value) {
+        setFormData((prev) => ({ ...prev, description: nextValue }));
+      }
+    }
+
+    if (name in EMPTY_FIELD_ERRORS) {
+      const blurError = validateField(name, nextValue);
+      setFieldErrors((prev) => ({ ...prev, [name]: blurError }));
+    }
+  };
+
+  const closeModal = () => {
+    setIsModalOpen(false);
+    setFieldErrors(EMPTY_FIELD_ERRORS);
+    setSubmitError('');
   };
 
   const openCreateModal = () => {
     setEditMode(false);
+    setSelectedDept(null);
     setFormData({
       departmentName: '',
       departmentCode: '',
@@ -72,6 +277,9 @@ const DepartmentManagement = () => {
       managerId: '',
       status: 'Active'
     });
+    setFieldErrors(EMPTY_FIELD_ERRORS);
+    setSubmitError('');
+    setSuccessMessage('');
     setIsModalOpen(true);
   };
 
@@ -85,18 +293,45 @@ const DepartmentManagement = () => {
       managerId: dept.managerId ? dept.managerId._id : '',
       status: dept.status
     });
+    setFieldErrors(EMPTY_FIELD_ERRORS);
+    setSubmitError('');
     setIsModalOpen(true);
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
+
+    const preparedData = {
+      ...formData,
+      departmentName:
+        formData.departmentName.trim().length > 0
+          ? formData.departmentName.trim().replace(/\s{2,}/g, ' ')
+          : formData.departmentName,
+      description:
+        formData.description.trim().length > 0
+          ? formData.description.trim().replace(/\s+/g, ' ')
+          : formData.description
+    };
+
+    setFormData(preparedData);
+    setSubmitError('');
+
+    const errors = validateAllFields(preparedData);
+    setFieldErrors(errors);
+
+    if (Object.values(errors).some(Boolean)) {
+      return;
+    }
+
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
-    
+
     try {
-      const url = editMode 
+      const url = editMode
         ? `${API_BASE_URL}/api/departments/${selectedDept._id}`
         : `${API_BASE_URL}/api/departments`;
-      
+
       const method = editMode ? 'PATCH' : 'POST';
 
       const res = await fetch(url, {
@@ -105,19 +340,41 @@ const DepartmentManagement = () => {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${localStorage.getItem('accessToken')}`
         },
-        body: JSON.stringify(formData)
+        body: JSON.stringify(preparedData)
       });
-      
+
       const data = await res.json();
       if (res.ok) {
-        setIsModalOpen(false);
-        fetchData();
+        closeModal();
+        showSuccess(
+          data.message ||
+          (editMode ? 'Department updated successfully' : 'Department created successfully')
+        );
+        fetchData(false);
       } else {
-        alert(data.message || `Failed to ${editMode ? 'update' : 'create'} department`);
+        if (data.errors && typeof data.errors === 'object') {
+          setFieldErrors((prev) => ({
+            ...prev,
+            departmentName: data.errors.departmentName || prev.departmentName,
+            departmentCode: data.errors.departmentCode || prev.departmentCode,
+            description: data.errors.description || prev.description,
+            managerId: data.errors.managerId || prev.managerId
+          }));
+          if (data.errors.status || Object.keys(data.errors).length === 0) {
+            setSubmitError(
+              data.message || data.error || `Failed to ${editMode ? 'update' : 'create'} department`
+            );
+          }
+        } else {
+          setSubmitError(
+            data.message || data.error || `Failed to ${editMode ? 'update' : 'create'} department`
+          );
+        }
       }
     } catch (err) {
-      alert('Network error');
+      setSubmitError('Network error. Please try again.');
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -125,9 +382,9 @@ const DepartmentManagement = () => {
   const toggleStatus = async (dept) => {
     const newStatus = dept.status === 'Active' ? 'Inactive' : 'Active';
     const action = newStatus === 'Active' ? 'activate' : 'deactivate';
-    
+
     if (!window.confirm(`Are you sure you want to ${action} the ${dept.departmentName} department?`)) return;
-    
+
     try {
       const res = await fetch(`${API_BASE_URL}/api/departments/${dept._id}/status`, {
         method: 'PATCH',
@@ -137,7 +394,7 @@ const DepartmentManagement = () => {
         },
         body: JSON.stringify({ status: newStatus })
       });
-      
+
       if (res.ok) {
         fetchData();
       } else {
@@ -181,6 +438,7 @@ const DepartmentManagement = () => {
       </div>
 
       {error && <div className="hrdept-alert-danger">{error}</div>}
+      {successMessage && <div className="hrdept-alert-success">{successMessage}</div>}
 
       <div className="hrdept-card">
         <div className="hrdept-table-wrapper">
@@ -230,7 +488,7 @@ const DepartmentManagement = () => {
                     <div style={{ display: 'flex', gap: '0.5rem' }}>
                       <button className="hrdept-btn-small" onClick={() => handleViewDetails(dept._id)}>View</button>
                       <button className="hrdept-btn-small" onClick={() => openEditModal(dept)}>Edit</button>
-                      <button 
+                      <button
                         className={`hrdept-btn-small ${dept.status === 'Active' ? 'hrdept-btn-danger' : 'hrdept-btn-success'}`}
                         onClick={() => toggleStatus(dept)}
                       >
@@ -256,51 +514,80 @@ const DepartmentManagement = () => {
           <div className="hrdept-modal">
             <div className="hrdept-modal-header">
               <h3>{editMode ? 'Edit Department' : 'Create New Department'}</h3>
-              <button className="hrdept-modal-close" onClick={() => setIsModalOpen(false)}>&times;</button>
+              <button type="button" className="hrdept-modal-close" onClick={closeModal}>&times;</button>
             </div>
-            <form onSubmit={handleSubmit} className="hrdept-modal-body">
+            <form onSubmit={handleSubmit} className="hrdept-modal-body" noValidate>
+              {submitError && (
+                <div className="hrdept-alert-danger">
+                  {submitError}
+                </div>
+              )}
+
               <div className="hrdept-form-group">
                 <label>Department Name *</label>
-                <input 
-                  type="text" 
-                  name="departmentName" 
-                  required 
-                  value={formData.departmentName} 
-                  onChange={handleInputChange} 
+                <input
+                  type="text"
+                  name="departmentName"
+                  value={formData.departmentName}
+                  onChange={handleInputChange}
+                  onBlur={handleFieldBlur}
+                  aria-invalid={Boolean(fieldErrors.departmentName)}
                 />
+                {fieldErrors.departmentName && (
+                  <span className="hrdept-field-error">{fieldErrors.departmentName}</span>
+                )}
               </div>
-              
+
               <div className="hrdept-form-group">
                 <label>Department Code (Leave empty to auto-generate)</label>
-                <input 
-                  type="text" 
-                  name="departmentCode" 
-                  value={formData.departmentCode} 
-                  onChange={handleInputChange} 
+                <input
+                  type="text"
+                  name="departmentCode"
+                  value={formData.departmentCode}
+                  onChange={handleInputChange}
+                  onBlur={handleFieldBlur}
                   placeholder="e.g. ENG001"
+                  aria-invalid={Boolean(fieldErrors.departmentCode)}
                 />
+                {fieldErrors.departmentCode && (
+                  <span className="hrdept-field-error">{fieldErrors.departmentCode}</span>
+                )}
               </div>
 
               <div className="hrdept-form-group">
                 <label>Description</label>
-                <textarea 
-                  name="description" 
-                  rows="3" 
-                  value={formData.description} 
+                <textarea
+                  name="description"
+                  rows="3"
+                  value={formData.description}
                   onChange={handleInputChange}
+                  onBlur={handleFieldBlur}
+                  aria-invalid={Boolean(fieldErrors.description)}
                 ></textarea>
+                {fieldErrors.description && (
+                  <span className="hrdept-field-error">{fieldErrors.description}</span>
+                )}
               </div>
 
               <div className="hrdept-form-group">
                 <label>Department Head (Manager)</label>
-                <select name="managerId" value={formData.managerId} onChange={handleInputChange}>
+                <select
+                  name="managerId"
+                  value={formData.managerId}
+                  onChange={handleInputChange}
+                  onBlur={handleFieldBlur}
+                  aria-invalid={Boolean(fieldErrors.managerId)}
+                >
                   <option value="">None</option>
                   {managers.map(m => (
                     <option key={m._id} value={m._id}>{m.firstName} {m.lastName}</option>
                   ))}
                 </select>
+                {fieldErrors.managerId && (
+                  <span className="hrdept-field-error">{fieldErrors.managerId}</span>
+                )}
               </div>
-              
+
               {editMode && (
                 <div className="hrdept-form-group">
                   <label>Status</label>
@@ -312,8 +599,8 @@ const DepartmentManagement = () => {
               )}
 
               <div className="hrdept-modal-footer">
-                <button type="button" className="hrdept-btn-secondary" onClick={() => setIsModalOpen(false)}>Cancel</button>
-                <button type="submit" className="hrdept-btn-primary" disabled={isSubmitting}>
+                <button type="button" className="hrdept-btn-secondary" onClick={closeModal}>Cancel</button>
+                <button type="submit" className="hrdept-btn-primary" disabled={isSubmitting || !isFormValid}>
                   {isSubmitting ? 'Saving...' : (editMode ? 'Save Changes' : 'Create Department')}
                 </button>
               </div>
@@ -348,9 +635,9 @@ const DepartmentManagement = () => {
                 <div className="hrdept-details-section">
                   <h4>Key Information</h4>
                   <p>
-                    <strong>Department Head:</strong> 
-                    {deptDetails.department.managerId 
-                      ? `${deptDetails.department.managerId.firstName} ${deptDetails.department.managerId.lastName}` 
+                    <strong>Department Head:</strong>
+                    {deptDetails.department.managerId
+                      ? `${deptDetails.department.managerId.firstName} ${deptDetails.department.managerId.lastName}`
                       : 'Unassigned'}
                   </p>
                   <p><strong>Total Employees:</strong> {deptDetails.employees.length}</p>

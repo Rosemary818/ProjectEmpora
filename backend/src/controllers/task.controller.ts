@@ -17,7 +17,7 @@ export const createTask = async (req: Request, res: Response, next: NextFunction
       return next(new AppError('Project not found', 404));
     }
     
-    if (project.managerId.toString() !== req.user._id.toString() && req.user.role !== 'SuperAdmin') {
+    if (project.managerId?.toString() !== req.user._id.toString() && req.user.role !== 'SuperAdmin') {
       return next(new AppError('Not authorized to assign tasks for this project', 403));
     }
     

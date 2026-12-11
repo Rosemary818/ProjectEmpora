@@ -1,12 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './DesignationManagement.css';
 import { API_BASE_URL } from '../../config/api';
+
+const EMPTY_CREATE_ERRORS = {
+  designationName: '',
+  designationCode: '',
+  departmentId: '',
+  description: ''
+};
 
 const DesignationManagement = () => {
   const [designations, setDesignations] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
   
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
@@ -25,11 +33,31 @@ const DesignationManagement = () => {
     description: '',
     status: 'Active'
   });
+  const [fieldErrors, setFieldErrors] = useState(EMPTY_CREATE_ERRORS);
+  const [submitError, setSubmitError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const isSubmittingRef = useRef(false);
+  const successTimerRef = useRef(null);
 
   useEffect(() => {
     fetchData();
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+    };
   }, []);
+
+  const showSuccess = (message) => {
+    if (successTimerRef.current) {
+      clearTimeout(successTimerRef.current);
+    }
+    setSuccessMessage(message);
+    successTimerRef.current = setTimeout(() => {
+      setSuccessMessage('');
+    }, 5000);
+  };
 
   const fetchData = async () => {
     try {
@@ -59,8 +87,208 @@ const DesignationManagement = () => {
     }
   };
 
+  const validateCreateField = (name, value, currentData = formData) => {
+    if (name === 'designationName') {
+      const raw = typeof value === 'string' ? value : '';
+      const trimmed = raw.trim();
+
+      if (!trimmed) {
+        return raw.length > 0
+          ? 'Designation name cannot be empty or contain only spaces'
+          : 'Designation name is required';
+      }
+      if (/\s{2,}/.test(trimmed)) {
+        return 'Designation name cannot contain multiple consecutive spaces';
+      }
+      if (!/^[A-Za-z0-9 -]+$/.test(trimmed)) {
+        return 'Designation name can only contain letters, numbers, spaces, and hyphens';
+      }
+      if (!/[A-Za-z]/.test(trimmed)) {
+        return /^\d+$/.test(trimmed)
+          ? 'Designation name cannot contain numbers only; it must include at least one letter'
+          : 'Designation name must contain at least one alphabetic character';
+      }
+      if (/^[-]|[-]$/.test(trimmed) || /-\s*-/.test(trimmed)) {
+        return 'Hyphens must be placed appropriately within the designation name';
+      }
+      if (trimmed.length < 2) {
+        return 'Designation name must be at least 2 characters';
+      }
+      if (trimmed.length > 50) {
+        return 'Designation name cannot exceed 50 characters';
+      }
+
+      if (currentData.departmentId) {
+        const isDuplicate = designations.some(
+          (d) =>
+            (d.departmentId?._id || d.departmentId) === currentData.departmentId &&
+            (d.designationName || '').trim().toLowerCase() === trimmed.toLowerCase()
+        );
+        if (isDuplicate) {
+          return 'A designation with this name already exists in the selected department';
+        }
+      }
+      return '';
+    }
+
+    if (name === 'designationCode') {
+      const raw = typeof value === 'string' ? value : '';
+      if (raw === '') {
+        return '';
+      }
+      if (!/^[A-Z0-9-]+$/.test(raw)) {
+        if (/\s/.test(raw)) {
+          return 'Designation code cannot contain spaces';
+        }
+        if (/[a-z]/.test(raw)) {
+          return 'Designation code must use uppercase letters, numbers, and hyphens only';
+        }
+        return 'Designation code can only contain uppercase letters, numbers, and hyphens';
+      }
+
+      const isDuplicate = designations.some(
+        (d) => (d.designationCode || '').toUpperCase() === raw.toUpperCase()
+      );
+      if (isDuplicate) {
+        return 'Designation code already exists';
+      }
+      return '';
+    }
+
+    if (name === 'departmentId') {
+      if (!value) {
+        return 'Please select a department';
+      }
+      const isValidDept = departments.some(
+        (d) => d._id === value && d.status === 'Active'
+      );
+      if (!isValidDept) {
+        return 'Please select a valid active department';
+      }
+      return '';
+    }
+
+    if (name === 'description') {
+      const raw = typeof value === 'string' ? value : '';
+      if (raw === '') {
+        return '';
+      }
+      if (raw.trim().length === 0) {
+        return 'Description cannot contain only spaces';
+      }
+      const normalized = raw.trim().replace(/\s+/g, ' ');
+      if (!/[A-Za-z]/.test(normalized)) {
+        if (/^-\d+(\.\d+)?$/.test(normalized)) {
+          return 'Description cannot be a negative number and must contain at least one alphabetic character';
+        }
+        if (/^\d+(\.\d+)?$/.test(normalized)) {
+          return 'Description cannot contain numbers only and must contain at least one alphabetic character';
+        }
+        if (!/[A-Za-z0-9]/.test(normalized)) {
+          return 'Description cannot contain special characters alone and must contain at least one alphabetic character';
+        }
+        return 'Description must contain at least one alphabetic character';
+      }
+      if (normalized.length > 250) {
+        return 'Description cannot exceed 250 characters';
+      }
+      return '';
+    }
+
+    return '';
+  };
+
+  const validateAllCreateFields = (dataToValidate) => ({
+    designationName: validateCreateField('designationName', dataToValidate.designationName, dataToValidate),
+    designationCode: validateCreateField('designationCode', dataToValidate.designationCode, dataToValidate),
+    departmentId: validateCreateField('departmentId', dataToValidate.departmentId, dataToValidate),
+    description: validateCreateField('description', dataToValidate.description, dataToValidate)
+  });
+
+  const isCreateFormValid = !Object.values(validateAllCreateFields(formData)).some(Boolean);
+
+  const handleCreateInputChange = (e) => {
+    const { name } = e.target;
+    let { value } = e.target;
+
+    if (name === 'designationName') {
+      value = value.replace(/\s{2,}/g, ' ');
+    }
+
+    const nextFormData = { ...formData, [name]: value };
+    setFormData(nextFormData);
+    if (submitError) setSubmitError('');
+
+    if (name in EMPTY_CREATE_ERRORS) {
+      const liveError = validateCreateField(name, value, nextFormData);
+      setFieldErrors((prev) => {
+        const updated = { ...prev, [name]: liveError };
+        if (name === 'departmentId' && (nextFormData.designationName !== '' || prev.designationName)) {
+          updated.designationName = validateCreateField(
+            'designationName',
+            nextFormData.designationName,
+            nextFormData
+          );
+        }
+        return updated;
+      });
+    }
+  };
+
+  const handleCreateFieldBlur = (e) => {
+    const { name, value } = e.target;
+    let nextValue = value;
+
+    if (name === 'designationName' && value.trim().length > 0) {
+      nextValue = value.trim().replace(/\s{2,}/g, ' ');
+    } else if (name === 'description' && value.trim().length > 0) {
+      nextValue = value.trim().replace(/\s+/g, ' ');
+    }
+
+    const nextFormData = nextValue !== value ? { ...formData, [name]: nextValue } : formData;
+    if (nextValue !== value) {
+      setFormData(nextFormData);
+    }
+
+    if (name in EMPTY_CREATE_ERRORS) {
+      const blurError = validateCreateField(name, nextValue, nextFormData);
+      setFieldErrors((prev) => ({ ...prev, [name]: blurError }));
+    }
+  };
+
+  const closeCreateModal = () => {
+    setIsCreateModalOpen(false);
+    setFieldErrors(EMPTY_CREATE_ERRORS);
+    setSubmitError('');
+  };
+
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
+
+    const preparedData = {
+      ...formData,
+      designationName:
+        formData.designationName.trim().length > 0
+          ? formData.designationName.trim().replace(/\s{2,}/g, ' ')
+          : formData.designationName,
+      description:
+        formData.description.trim().length > 0
+          ? formData.description.trim().replace(/\s+/g, ' ')
+          : formData.description
+    };
+
+    setFormData(preparedData);
+    setSubmitError('');
+
+    const errors = validateAllCreateFields(preparedData);
+    setFieldErrors(errors);
+
+    if (Object.values(errors).some(Boolean)) {
+      return;
+    }
+
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     
     try {
@@ -70,21 +298,36 @@ const DesignationManagement = () => {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${localStorage.getItem('accessToken')}`
         },
-        body: JSON.stringify(formData)
+        body: JSON.stringify(preparedData)
       });
       
       const data = await res.json();
       
       if (res.ok) {
         fetchData();
-        setIsCreateModalOpen(false);
+        closeCreateModal();
         resetForm();
+        showSuccess(data.message || 'Designation created successfully');
       } else {
-        alert(data.message || 'Failed to create designation');
+        if (data.errors && typeof data.errors === 'object') {
+          setFieldErrors((prev) => ({
+            ...prev,
+            designationName: data.errors.designationName || prev.designationName,
+            designationCode: data.errors.designationCode || prev.designationCode,
+            departmentId: data.errors.departmentId || prev.departmentId,
+            description: data.errors.description || prev.description
+          }));
+          if (Object.keys(data.errors).length === 0) {
+            setSubmitError(data.message || data.error || 'Failed to create designation');
+          }
+        } else {
+          setSubmitError(data.message || data.error || 'Failed to create designation');
+        }
       }
     } catch (err) {
-      alert('Network error');
+      setSubmitError('Network error. Please try again.');
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -148,6 +391,9 @@ const DesignationManagement = () => {
 
   const openCreateModal = () => {
     resetForm();
+    setFieldErrors(EMPTY_CREATE_ERRORS);
+    setSubmitError('');
+    setSuccessMessage('');
     setIsCreateModalOpen(true);
   };
 
@@ -230,6 +476,7 @@ const DesignationManagement = () => {
       </div>
 
       {error && <div className="hrdesig-alert-danger">{error}</div>}
+      {successMessage && <div className="hrdesig-alert-success">{successMessage}</div>}
 
       <div className="hrdesig-card">
         <div className="hrdesig-card-body">
@@ -297,52 +544,77 @@ const DesignationManagement = () => {
           <div className="hrdesig-modal">
             <div className="hrdesig-modal-header">
               <h3>Create New Designation</h3>
-              <button className="hrdesig-modal-close" onClick={() => setIsCreateModalOpen(false)}>&times;</button>
+              <button type="button" className="hrdesig-modal-close" onClick={closeCreateModal}>&times;</button>
             </div>
-            <form onSubmit={handleCreateSubmit}>
+            <form onSubmit={handleCreateSubmit} noValidate>
               <div className="hrdesig-modal-body">
+                {submitError && (
+                  <div className="hrdesig-alert-danger">{submitError}</div>
+                )}
                 <div className="hrdesig-form-group">
                   <label>Designation Name *</label>
                   <input 
                     type="text" 
-                    required 
+                    name="designationName"
                     value={formData.designationName} 
-                    onChange={(e) => setFormData({...formData, designationName: e.target.value})} 
+                    onChange={handleCreateInputChange}
+                    onBlur={handleCreateFieldBlur}
+                    aria-invalid={Boolean(fieldErrors.designationName)}
                   />
+                  {fieldErrors.designationName && (
+                    <span className="hrdesig-field-error">{fieldErrors.designationName}</span>
+                  )}
                 </div>
                 <div className="hrdesig-form-group">
                   <label>Designation Code (Auto-generated if empty)</label>
                   <input 
                     type="text" 
+                    name="designationCode"
                     value={formData.designationCode} 
-                    onChange={(e) => setFormData({...formData, designationCode: e.target.value})} 
+                    onChange={handleCreateInputChange}
+                    onBlur={handleCreateFieldBlur}
+                    aria-invalid={Boolean(fieldErrors.designationCode)}
                   />
+                  {fieldErrors.designationCode && (
+                    <span className="hrdesig-field-error">{fieldErrors.designationCode}</span>
+                  )}
                 </div>
                 <div className="hrdesig-form-group">
                   <label>Department *</label>
                   <select 
-                    required
+                    name="departmentId"
                     value={formData.departmentId} 
-                    onChange={(e) => setFormData({...formData, departmentId: e.target.value})} 
+                    onChange={handleCreateInputChange}
+                    onBlur={handleCreateFieldBlur}
+                    aria-invalid={Boolean(fieldErrors.departmentId)}
                   >
                     <option value="">Select Department</option>
                     {departments.filter(d => d.status === 'Active').map(dept => (
                       <option key={dept._id} value={dept._id}>{dept.departmentName}</option>
                     ))}
                   </select>
+                  {fieldErrors.departmentId && (
+                    <span className="hrdesig-field-error">{fieldErrors.departmentId}</span>
+                  )}
                 </div>
                 <div className="hrdesig-form-group">
                   <label>Description</label>
                   <textarea 
+                    name="description"
                     rows="3" 
                     value={formData.description} 
-                    onChange={(e) => setFormData({...formData, description: e.target.value})} 
+                    onChange={handleCreateInputChange}
+                    onBlur={handleCreateFieldBlur}
+                    aria-invalid={Boolean(fieldErrors.description)}
                   ></textarea>
+                  {fieldErrors.description && (
+                    <span className="hrdesig-field-error">{fieldErrors.description}</span>
+                  )}
                 </div>
               </div>
               <div className="hrdesig-modal-footer">
-                <button type="button" className="hrdesig-btn-secondary" onClick={() => setIsCreateModalOpen(false)}>Cancel</button>
-                <button type="submit" className="hrdesig-btn-primary" disabled={isSubmitting}>
+                <button type="button" className="hrdesig-btn-secondary" onClick={closeCreateModal}>Cancel</button>
+                <button type="submit" className="hrdesig-btn-primary" disabled={isSubmitting || !isCreateFormValid}>
                   {isSubmitting ? 'Creating...' : 'Create Designation'}
                 </button>
               </div>

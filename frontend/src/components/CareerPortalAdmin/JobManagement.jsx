@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import JobForm from './JobForm';
 import { API_BASE_URL } from '../../config/api';
 
@@ -8,6 +8,18 @@ const JobManagement = () => {
   const [loading, setLoading] = useState(true);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [selectedJob, setSelectedJob] = useState(null);
+  const [successMessage, setSuccessMessage] = useState('');
+  const successTimerRef = useRef(null);
+
+  const showSuccess = (message) => {
+    if (successTimerRef.current) {
+      clearTimeout(successTimerRef.current);
+    }
+    setSuccessMessage(message);
+    successTimerRef.current = setTimeout(() => {
+      setSuccessMessage('');
+    }, 5000);
+  };
 
   const fetchJobs = async () => {
     setLoading(true);
@@ -43,6 +55,11 @@ const JobManagement = () => {
   useEffect(() => {
     fetchJobs();
     fetchStats();
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+    };
   }, []);
 
   const handleEdit = (job) => {
@@ -140,6 +157,12 @@ const JobManagement = () => {
         </button>
       </div>
 
+      {successMessage && (
+        <div className="hrcp-success-banner" role="status">
+          {successMessage}
+        </div>
+      )}
+
       <div className="hrcp-table-wrapper">
         <table className="hrcp-table">
           <thead>
@@ -213,8 +236,9 @@ const JobManagement = () => {
         <JobForm 
           job={selectedJob} 
           onClose={() => setIsFormOpen(false)} 
-          onSave={() => {
+          onSave={(msg) => {
             setIsFormOpen(false);
+            if (msg) showSuccess(msg);
             fetchJobs();
             fetchStats();
           }} 

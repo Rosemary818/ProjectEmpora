@@ -310,3 +310,50 @@
 .hrcp-btn-secondary:hover {
   background: #f9fafb;
 }
+
+.hrcp-btn-primary:disabled,
+.hrcp-btn-secondary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.hrcp-form-group input:focus,
+.hrcp-form-group select:focus,
+.hrcp-form-group textarea:focus {
+  outline: none;
+  border-color: #388087;
+  box-shadow: 0 0 0 2px rgba(56, 128, 135, 0.2);
+}
+
+.hrcp-form-group input.hrcp-input-error,
+.hrcp-form-group select.hrcp-input-error,
+.hrcp-form-group textarea.hrcp-input-error {
+  border-color: #dc2626;
+}
+
+.hrcp-field-error {
+  color: #dc2626;
+  font-size: 0.8rem;
+  margin-top: -0.25rem;
+}
+
+.hrcp-form-error {
+  background-color: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.875rem;
+}
+
+.hrcp-success-banner {
+  background-color: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+}

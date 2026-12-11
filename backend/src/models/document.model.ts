@@ -18,6 +18,8 @@ export interface IDocument extends Document {
   };
   uploadedBy: mongoose.Types.ObjectId;
   ownerId?: mongoose.Types.ObjectId; // null/undefined for company documents
+  departmentId?: mongoose.Types.ObjectId;
+  targetUsers?: mongoose.Types.ObjectId[];
   visibility: 'Private' | 'Company' | 'Team';
   status: 'Active' | 'Archived';
   createdAt: Date;
@@ -69,6 +71,16 @@ const documentSchema = new Schema<IDocument>(
       type: Schema.Types.ObjectId,
       ref: 'User',
     },
+    departmentId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Department',
+    },
+    targetUsers: [
+      {
+        type: Schema.Types.ObjectId,
+        ref: 'User',
+      },
+    ],
     visibility: {
       type: String,
       enum: ['Private', 'Company', 'Team'],

@@ -1,18 +1,310 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './AssetManagement.css';
 import { API_BASE_URL } from '../../config/api';
+
+const ALLOWED_ASSET_CATEGORIES = [
+  'Laptop',
+  'Desktop',
+  'Monitor',
+  'Keyboard',
+  'Mouse',
+  'Mobile Phone',
+  'Tablet',
+  'Headset',
+  'ID Card',
+  'Access Card',
+  'Other'
+];
+
+const ALLOWED_ASSET_CONDITIONS = ['New', 'Good', 'Fair', 'Damaged'];
+
+const INITIAL_ADD_FORM_DATA = {
+  assetId: '',
+  assetName: '',
+  category: '',
+  condition: 'New',
+  brand: '',
+  deviceModel: '',
+  serialNumber: '',
+  purchaseDate: ''
+};
+
+const EMPTY_ADD_FIELD_ERRORS = {
+  assetId: '',
+  assetName: '',
+  category: '',
+  condition: '',
+  brand: '',
+  deviceModel: '',
+  serialNumber: '',
+  purchaseDate: ''
+};
+
+const getTodayDateString = () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const normalizeSingleLineSpaces = (value) => value.trim().replace(/\s+/g, ' ');
+
+const hasMeaningfulWords = (text) => {
+  const words = text.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const alphaWords = words.filter((w) => /^[A-Za-z]+$/.test(w));
+  if (alphaWords.length === 0) {
+    return words.some((w) => /[A-Za-z]{2,}/.test(w) && !/^([bcdfghjkmnpqrstvwxyz])\1/i.test(w));
+  }
+  return alphaWords.some((w) => {
+    if (/^([bcdfghjkmnpqrstvwxyz])\1/i.test(w)) return false;
+    if (w.length >= 3 && !/[aeiouyAEIOUY]/.test(w)) return false;
+    return true;
+  });
+};
+
+const hasRepeatedMeaninglessLetters = (text) => {
+  const words = text.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  return words.some((w) => w.toLowerCase() !== 'www' && /([A-Za-z])\1{2,}/i.test(w));
+};
+
+const validateAssetField = (fieldName, value, existingAssets = []) => {
+  if (fieldName === 'assetId') {
+    const raw = typeof value === 'string' ? value : '';
+    if (raw.trim().length === 0) {
+      return raw.length > 0
+        ? 'Asset ID cannot be empty or contain only spaces'
+        : 'Asset ID is required';
+    }
+    const trimmed = raw.trim();
+    if (/\s/.test(trimmed)) {
+      return 'Asset ID cannot contain spaces';
+    }
+    if (!/^[A-Za-z0-9-]+$/.test(trimmed)) {
+      return 'Asset ID can only contain letters, numbers, and hyphens';
+    }
+    if (!/[A-Za-z0-9]/.test(trimmed)) {
+      return 'Asset ID must contain letters and/or numbers';
+    }
+    if (!/^[A-Za-z0-9]/.test(trimmed) || !/[A-Za-z0-9]$/.test(trimmed)) {
+      return 'Asset ID must start and end with a letter or number';
+    }
+    if (/--/.test(trimmed)) {
+      return 'Asset ID cannot contain consecutive hyphens';
+    }
+    if (trimmed.length < 3) {
+      return 'Asset ID must be at least 3 characters';
+    }
+    if (trimmed.length > 30) {
+      return 'Asset ID cannot exceed 30 characters';
+    }
+    const duplicate = existingAssets.some(
+      (a) => (a.assetId || '').trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (duplicate) {
+      return 'Asset ID already exists';
+    }
+    return '';
+  }
+
+  if (fieldName === 'assetName') {
+    const raw = typeof value === 'string' ? value : '';
+    if (raw.trim().length === 0) {
+      return raw.length > 0
+        ? 'Asset name cannot be empty or contain only spaces'
+        : 'Asset name is required';
+    }
+    const normalized = normalizeSingleLineSpaces(raw);
+    if (!/^[A-Za-z0-9 -]+$/.test(normalized)) {
+      return 'Asset name can only contain letters, numbers, spaces, and hyphens';
+    }
+    if (!/[A-Za-z]/.test(normalized)) {
+      return /^\d+$/.test(normalized)
+        ? 'Asset name cannot contain numbers only; it must include at least one letter'
+        : 'Asset name must contain at least one alphabetic character';
+    }
+    if (!/^[A-Za-z0-9]/.test(normalized) || !/[A-Za-z0-9]$/.test(normalized)) {
+      return 'Asset name must start and end with a letter or number';
+    }
+    if (/-\s*-/.test(normalized)) {
+      return 'Asset name cannot contain consecutive hyphens';
+    }
+    if (hasRepeatedMeaninglessLetters(normalized)) {
+      return 'Asset name must contain meaningful text without repeated random characters';
+    }
+    if (!hasMeaningfulWords(normalized)) {
+      return 'Asset name must contain meaningful text';
+    }
+    if (normalized.length < 2) {
+      return 'Asset name must be at least 2 characters';
+    }
+    if (normalized.length > 100) {
+      return 'Asset name cannot exceed 100 characters';
+    }
+    return '';
+  }
+
+  if (fieldName === 'category') {
+    if (!value || !ALLOWED_ASSET_CATEGORIES.includes(value)) {
+      return 'Please select a valid category';
+    }
+    return '';
+  }
+
+  if (fieldName === 'condition') {
+    if (!value || !ALLOWED_ASSET_CONDITIONS.includes(value)) {
+      return 'Please select a valid condition';
+    }
+    return '';
+  }
+
+  if (fieldName === 'brand') {
+    const raw = typeof value === 'string' ? value : '';
+    if (raw === '') {
+      return '';
+    }
+    if (raw.trim().length === 0) {
+      return 'Brand cannot contain only spaces';
+    }
+    const normalized = normalizeSingleLineSpaces(raw);
+    if (!/^[A-Za-z0-9 .&'-]+$/.test(normalized)) {
+      return 'Brand can only contain letters, numbers, spaces, and standard punctuation (. & \' -)';
+    }
+    if (!/[A-Za-z]/.test(normalized)) {
+      return /^\d+$/.test(normalized)
+        ? 'Brand cannot contain numbers only; it must include at least one letter'
+        : 'Brand must contain at least one alphabetic character';
+    }
+    if (!/^[A-Za-z0-9]/.test(normalized) || !/[A-Za-z0-9.]$/.test(normalized)) {
+      return 'Brand must start with a letter or number and end cleanly';
+    }
+    if (/([.&'-])\s*\1/.test(normalized)) {
+      return 'Brand cannot contain consecutive punctuation';
+    }
+    if (hasRepeatedMeaninglessLetters(normalized)) {
+      return 'Brand must contain meaningful text without repeated random characters';
+    }
+    if (!hasMeaningfulWords(normalized)) {
+      return 'Brand must contain meaningful text';
+    }
+    if (normalized.length > 100) {
+      return 'Brand cannot exceed 100 characters';
+    }
+    return '';
+  }
+
+  if (fieldName === 'deviceModel') {
+    const raw = typeof value === 'string' ? value : '';
+    if (raw === '') {
+      return '';
+    }
+    if (raw.trim().length === 0) {
+      return 'Model cannot contain only spaces';
+    }
+    const normalized = normalizeSingleLineSpaces(raw);
+    if (!/^[A-Za-z0-9 -]+$/.test(normalized)) {
+      return 'Model can only contain letters, numbers, spaces, and hyphens';
+    }
+    if (!/[A-Za-z0-9]/.test(normalized)) {
+      return 'Model cannot contain special characters alone';
+    }
+    if (!/^[A-Za-z0-9]/.test(normalized) || !/[A-Za-z0-9]$/.test(normalized)) {
+      return 'Model must start and end with a letter or number';
+    }
+    if (/-\s*-/.test(normalized)) {
+      return 'Model cannot contain consecutive hyphens';
+    }
+    if (normalized.length > 100) {
+      return 'Model cannot exceed 100 characters';
+    }
+    return '';
+  }
+
+  if (fieldName === 'serialNumber') {
+    const raw = typeof value === 'string' ? value : '';
+    if (raw === '') {
+      return '';
+    }
+    if (raw.trim().length === 0) {
+      return 'Serial number cannot contain only spaces';
+    }
+    const trimmed = raw.trim();
+    if (/\s/.test(trimmed)) {
+      return 'Serial number cannot contain spaces';
+    }
+    if (!/^[A-Za-z0-9-]+$/.test(trimmed)) {
+      return 'Serial number can only contain letters, numbers, and hyphens';
+    }
+    if (!/[A-Za-z0-9]/.test(trimmed)) {
+      return 'Serial number cannot contain special characters alone';
+    }
+    if (!/^[A-Za-z0-9]/.test(trimmed) || !/[A-Za-z0-9]$/.test(trimmed)) {
+      return 'Serial number must start and end with a letter or number';
+    }
+    if (/--/.test(trimmed)) {
+      return 'Serial number cannot contain consecutive hyphens';
+    }
+    if (trimmed.length > 100) {
+      return 'Serial number cannot exceed 100 characters';
+    }
+    const duplicate = existingAssets.some(
+      (a) => a.serialNumber && a.serialNumber.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (duplicate) {
+      return 'Serial Number already exists';
+    }
+    return '';
+  }
+
+  if (fieldName === 'purchaseDate') {
+    const raw = typeof value === 'string' ? value.trim() : '';
+    if (!raw) {
+      return '';
+    }
+    const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    if (!ymdMatch) {
+      return 'Please enter a valid purchase date';
+    }
+    const year = Number(ymdMatch[1]);
+    const month = Number(ymdMatch[2]);
+    const day = Number(ymdMatch[3]);
+    const parsed = new Date(year, month - 1, day, 0, 0, 0, 0);
+    if (
+      parsed.getFullYear() !== year ||
+      parsed.getMonth() !== month - 1 ||
+      parsed.getDate() !== day
+    ) {
+      return 'Please enter a valid purchase date';
+    }
+    const todayEnd = new Date();
+    todayEnd.setHours(23, 59, 59, 999);
+    if (parsed.getTime() > todayEnd.getTime()) {
+      return 'Purchase date cannot be in the future';
+    }
+    return '';
+  }
+
+  return '';
+};
+
+const validateAllAssetFields = (data, existingAssets = []) => ({
+  assetId: validateAssetField('assetId', data.assetId, existingAssets),
+  assetName: validateAssetField('assetName', data.assetName, existingAssets),
+  category: validateAssetField('category', data.category, existingAssets),
+  condition: validateAssetField('condition', data.condition, existingAssets),
+  brand: validateAssetField('brand', data.brand, existingAssets),
+  deviceModel: validateAssetField('deviceModel', data.deviceModel, existingAssets),
+  serialNumber: validateAssetField('serialNumber', data.serialNumber, existingAssets),
+  purchaseDate: validateAssetField('purchaseDate', data.purchaseDate, existingAssets)
+});
 
 const AssetManagement = () => {
   const [assets, setAssets] = useState([]);
   const [stats, setStats] = useState({ total: 0, available: 0, assigned: 0, maintenance: 0, retired: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [successMessage, setSuccessMessage] = useState('');
   const [employees, setEmployees] = useState([]);
-
-  // Filters
-  const [searchTerm, setSearchTerm] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
 
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
@@ -26,20 +318,49 @@ const AssetManagement = () => {
   const [assetHistory, setAssetHistory] = useState([]);
 
   // Forms
-  const [formData, setFormData] = useState({});
+  const [formData, setFormData] = useState(INITIAL_ADD_FORM_DATA);
+  const [fieldErrors, setFieldErrors] = useState(EMPTY_ADD_FIELD_ERRORS);
+  const [formError, setFormError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [assignData, setAssignData] = useState({ employeeId: '', conditionAtAssignment: 'Good', notes: '' });
   const [returnData, setReturnData] = useState({ conditionAtReturn: 'Good', notes: '' });
   const [transferData, setTransferData] = useState({ newEmployeeId: '', condition: 'Good', notes: '' });
   const [maintenanceData, setMaintenanceData] = useState({ reason: '', notes: '' });
 
+  const isSubmittingRef = useRef(false);
+  const successTimerRef = useRef(null);
+
   const selectedEmployeeForAssign = employees.find(e => e._id === assignData.employeeId);
   const selectedEmployeeForTransfer = employees.find(e => e._id === transferData.newEmployeeId);
+
+  // Filters
+  const [searchTerm, setSearchTerm] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
 
   useEffect(() => {
     fetchAssets();
     fetchStats();
     fetchEmployees();
   }, [categoryFilter, statusFilter]);
+
+  useEffect(() => {
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showSuccess = (message) => {
+    if (successTimerRef.current) {
+      clearTimeout(successTimerRef.current);
+    }
+    setSuccessMessage(message);
+    successTimerRef.current = setTimeout(() => {
+      setSuccessMessage('');
+    }, 5000);
+  };
 
   const fetchAssets = async () => {
     try {
@@ -94,8 +415,87 @@ const AssetManagement = () => {
     }
   };
 
+  const handleOpenAddModal = () => {
+    setFormData(INITIAL_ADD_FORM_DATA);
+    setFieldErrors(EMPTY_ADD_FIELD_ERRORS);
+    setFormError('');
+    setShowAddModal(true);
+  };
+
+  const handleCloseAddModal = () => {
+    if (isSubmitting) return;
+    setShowAddModal(false);
+    setFieldErrors(EMPTY_ADD_FIELD_ERRORS);
+    setFormError('');
+  };
+
+  const handleAddFieldChange = (name, rawValue) => {
+    let value = rawValue;
+    if (name === 'assetName' || name === 'brand' || name === 'deviceModel') {
+      value = rawValue.replace(/ {2,}/g, ' ');
+    }
+
+    setFormData((prev) => ({ ...prev, [name]: value }));
+    setFormError('');
+
+    const nextErr = validateAssetField(name, value, assets);
+    setFieldErrors((prev) => ({ ...prev, [name]: nextErr }));
+  };
+
+  const handleAddFieldBlur = (name) => {
+    let value = formData[name] ?? '';
+    if (name === 'assetId' || name === 'serialNumber') {
+      value = value.trim();
+      setFormData((prev) => ({ ...prev, [name]: value }));
+    } else if (name === 'assetName' || name === 'brand' || name === 'deviceModel') {
+      value = normalizeSingleLineSpaces(value);
+      setFormData((prev) => ({ ...prev, [name]: value }));
+    }
+
+    const nextErr = validateAssetField(name, value, assets);
+    setFieldErrors((prev) => ({ ...prev, [name]: nextErr }));
+  };
+
+  const isAddFormValid = Object.values(validateAllAssetFields(formData, assets)).every((err) => !err);
+
   const handleAddSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmittingRef.current || isSubmitting) return;
+
+    const normalizedFormData = {
+      assetId: (formData.assetId || '').trim(),
+      assetName: normalizeSingleLineSpaces(formData.assetName || ''),
+      category: formData.category || '',
+      condition: formData.condition || '',
+      brand: normalizeSingleLineSpaces(formData.brand || ''),
+      deviceModel: normalizeSingleLineSpaces(formData.deviceModel || ''),
+      serialNumber: (formData.serialNumber || '').trim(),
+      purchaseDate: (formData.purchaseDate || '').trim()
+    };
+
+    const nextErrors = validateAllAssetFields(normalizedFormData, assets);
+    setFieldErrors(nextErrors);
+
+    if (Object.values(nextErrors).some(Boolean)) {
+      setFormError('Please fix the highlighted validation errors before saving.');
+      return;
+    }
+
+    const payload = {
+      assetId: normalizedFormData.assetId,
+      assetName: normalizedFormData.assetName,
+      category: normalizedFormData.category,
+      condition: normalizedFormData.condition
+    };
+    if (normalizedFormData.brand) payload.brand = normalizedFormData.brand;
+    if (normalizedFormData.deviceModel) payload.deviceModel = normalizedFormData.deviceModel;
+    if (normalizedFormData.serialNumber) payload.serialNumber = normalizedFormData.serialNumber;
+    if (normalizedFormData.purchaseDate) payload.purchaseDate = normalizedFormData.purchaseDate;
+
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    setFormError('');
+
     try {
       const res = await fetch(`${API_BASE_URL}/api/assets`, {
         method: 'POST',
@@ -103,19 +503,27 @@ const AssetManagement = () => {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${localStorage.getItem('accessToken')}`
         },
-        body: JSON.stringify(formData)
+        body: JSON.stringify(payload)
       });
-      if (res.ok) {
+      const data = await res.json();
+      if (res.ok && data.success) {
         setShowAddModal(false);
+        setFormData(INITIAL_ADD_FORM_DATA);
+        setFieldErrors(EMPTY_ADD_FIELD_ERRORS);
+        showSuccess(data.message || 'Asset added successfully');
         fetchAssets();
         fetchStats();
-        setFormData({});
       } else {
-        const data = await res.json();
-        alert(data.message);
+        if (data.errors && typeof data.errors === 'object') {
+          setFieldErrors((prev) => ({ ...prev, ...data.errors }));
+        }
+        setFormError(data.message || 'Error creating asset');
       }
-    } catch (err) {
-      alert('Error creating asset');
+    } catch {
+      setFormError('Error creating asset. Please try again.');
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
@@ -279,17 +687,23 @@ const AssetManagement = () => {
     return map[status] || 'badge-available';
   };
 
-  const categories = ['Laptop', 'Desktop', 'Monitor', 'Keyboard', 'Mouse', 'Mobile Phone', 'Tablet', 'Headset', 'ID Card', 'Access Card', 'Other'];
+  const categories = ALLOWED_ASSET_CATEGORIES;
 
   return (
     <div className="asset-container">
       <div className="asset-header">
         <h2>Asset Management</h2>
-        <button className="asset-add-btn" onClick={() => setShowAddModal(true)}>
+        <button className="asset-add-btn" onClick={handleOpenAddModal}>
           <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" strokeWidth="2" fill="none"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
           Add Asset
         </button>
       </div>
+
+      {successMessage && (
+        <div className="asset-success-banner" role="status">
+          {successMessage}
+        </div>
+      )}
 
       <div className="asset-stats-grid">
         <div className="asset-stat-card">
@@ -444,62 +858,167 @@ const AssetManagement = () => {
           <div className="asset-modal">
             <div className="asset-modal-header">
               <h3>Add New Asset</h3>
-              <button className="asset-modal-close" onClick={() => setShowAddModal(false)}>✕</button>
+              <button
+                type="button"
+                className="asset-modal-close"
+                onClick={handleCloseAddModal}
+                disabled={isSubmitting}
+              >
+                ✕
+              </button>
             </div>
-            <form onSubmit={handleAddSubmit}>
+            <form noValidate onSubmit={handleAddSubmit}>
               <div className="asset-modal-body">
+                {formError && (
+                  <div className="asset-form-error" role="alert">
+                    {formError}
+                  </div>
+                )}
                 <div className="asset-form-row">
                   <div className="asset-form-group">
                     <label>Asset ID *</label>
-                    <input type="text" className="asset-form-control" required value={formData.assetId || ''} onChange={e => setFormData({...formData, assetId: e.target.value})} />
+                    <input
+                      type="text"
+                      className={`asset-form-control ${fieldErrors.assetId ? 'asset-input-error' : ''}`}
+                      required
+                      maxLength={30}
+                      value={formData.assetId}
+                      onChange={e => handleAddFieldChange('assetId', e.target.value)}
+                      onBlur={() => handleAddFieldBlur('assetId')}
+                    />
+                    {fieldErrors.assetId && (
+                      <span className="asset-field-error">{fieldErrors.assetId}</span>
+                    )}
                   </div>
                   <div className="asset-form-group">
                     <label>Asset Name *</label>
-                    <input type="text" className="asset-form-control" required value={formData.assetName || ''} onChange={e => setFormData({...formData, assetName: e.target.value})} />
+                    <input
+                      type="text"
+                      className={`asset-form-control ${fieldErrors.assetName ? 'asset-input-error' : ''}`}
+                      required
+                      maxLength={100}
+                      value={formData.assetName}
+                      onChange={e => handleAddFieldChange('assetName', e.target.value)}
+                      onBlur={() => handleAddFieldBlur('assetName')}
+                    />
+                    {fieldErrors.assetName && (
+                      <span className="asset-field-error">{fieldErrors.assetName}</span>
+                    )}
                   </div>
                 </div>
                 <div className="asset-form-row">
                   <div className="asset-form-group">
                     <label>Category *</label>
-                    <select className="asset-form-control" required value={formData.category || ''} onChange={e => setFormData({...formData, category: e.target.value})}>
+                    <select
+                      className={`asset-form-control ${fieldErrors.category ? 'asset-input-error' : ''}`}
+                      required
+                      value={formData.category}
+                      onChange={e => handleAddFieldChange('category', e.target.value)}
+                      onBlur={() => handleAddFieldBlur('category')}
+                    >
                       <option value="">Select...</option>
                       {categories.map(c => <option key={c} value={c}>{c}</option>)}
                     </select>
+                    {fieldErrors.category && (
+                      <span className="asset-field-error">{fieldErrors.category}</span>
+                    )}
                   </div>
                   <div className="asset-form-group">
                     <label>Condition *</label>
-                    <select className="asset-form-control" required value={formData.condition || 'New'} onChange={e => setFormData({...formData, condition: e.target.value})}>
+                    <select
+                      className={`asset-form-control ${fieldErrors.condition ? 'asset-input-error' : ''}`}
+                      required
+                      value={formData.condition}
+                      onChange={e => handleAddFieldChange('condition', e.target.value)}
+                      onBlur={() => handleAddFieldBlur('condition')}
+                    >
                       <option value="New">New</option>
                       <option value="Good">Good</option>
                       <option value="Fair">Fair</option>
                       <option value="Damaged">Damaged</option>
                     </select>
+                    {fieldErrors.condition && (
+                      <span className="asset-field-error">{fieldErrors.condition}</span>
+                    )}
                   </div>
                 </div>
                 <div className="asset-form-row">
                   <div className="asset-form-group">
                     <label>Brand</label>
-                    <input type="text" className="asset-form-control" value={formData.brand || ''} onChange={e => setFormData({...formData, brand: e.target.value})} />
+                    <input
+                      type="text"
+                      className={`asset-form-control ${fieldErrors.brand ? 'asset-input-error' : ''}`}
+                      maxLength={100}
+                      value={formData.brand}
+                      onChange={e => handleAddFieldChange('brand', e.target.value)}
+                      onBlur={() => handleAddFieldBlur('brand')}
+                    />
+                    {fieldErrors.brand && (
+                      <span className="asset-field-error">{fieldErrors.brand}</span>
+                    )}
                   </div>
                   <div className="asset-form-group">
                     <label>Model</label>
-                    <input type="text" className="asset-form-control" value={formData.deviceModel || ''} onChange={e => setFormData({...formData, deviceModel: e.target.value})} />
+                    <input
+                      type="text"
+                      className={`asset-form-control ${fieldErrors.deviceModel ? 'asset-input-error' : ''}`}
+                      maxLength={100}
+                      value={formData.deviceModel}
+                      onChange={e => handleAddFieldChange('deviceModel', e.target.value)}
+                      onBlur={() => handleAddFieldBlur('deviceModel')}
+                    />
+                    {fieldErrors.deviceModel && (
+                      <span className="asset-field-error">{fieldErrors.deviceModel}</span>
+                    )}
                   </div>
                 </div>
                 <div className="asset-form-row">
                   <div className="asset-form-group">
                     <label>Serial Number</label>
-                    <input type="text" className="asset-form-control" value={formData.serialNumber || ''} onChange={e => setFormData({...formData, serialNumber: e.target.value})} />
+                    <input
+                      type="text"
+                      className={`asset-form-control ${fieldErrors.serialNumber ? 'asset-input-error' : ''}`}
+                      maxLength={100}
+                      value={formData.serialNumber}
+                      onChange={e => handleAddFieldChange('serialNumber', e.target.value)}
+                      onBlur={() => handleAddFieldBlur('serialNumber')}
+                    />
+                    {fieldErrors.serialNumber && (
+                      <span className="asset-field-error">{fieldErrors.serialNumber}</span>
+                    )}
                   </div>
                   <div className="asset-form-group">
                     <label>Purchase Date</label>
-                    <input type="date" className="asset-form-control" value={formData.purchaseDate || ''} onChange={e => setFormData({...formData, purchaseDate: e.target.value})} />
+                    <input
+                      type="date"
+                      max={getTodayDateString()}
+                      className={`asset-form-control ${fieldErrors.purchaseDate ? 'asset-input-error' : ''}`}
+                      value={formData.purchaseDate}
+                      onChange={e => handleAddFieldChange('purchaseDate', e.target.value)}
+                      onBlur={() => handleAddFieldBlur('purchaseDate')}
+                    />
+                    {fieldErrors.purchaseDate && (
+                      <span className="asset-field-error">{fieldErrors.purchaseDate}</span>
+                    )}
                   </div>
                 </div>
               </div>
               <div className="asset-modal-footer">
-                <button type="button" className="btn-secondary" onClick={() => setShowAddModal(false)}>Cancel</button>
-                <button type="submit" className="btn-primary">Save Asset</button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleCloseAddModal}
+                  disabled={isSubmitting}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={isSubmitting || !isAddFormValid}
+                >
+                  {isSubmitting ? 'Saving...' : 'Save Asset'}
+                </button>
               </div>
             </form>
           </div>
